@@ -1,14 +1,12 @@
 ---
 name: setup-project-workflow
-description: Configure a project's checked-in instructions for delivering GitHub issues with implement-ticket. Use when adopting or updating this ticket workflow.
+description: Configure a GitHub project for the shared ticket workflow in Codex or Claude Code.
 ---
 
-# Set up project delivery
+Read the project's tracker, triage guide, agent instructions, tests, CI and existing delivery procedure. Reuse Matt's planning setup. If the tracker is not GitHub Issues, explain the unsupported delivery route and leave it intact.
 
-Work in the adopting repository. Read its agent instructions, tracker and triage guides, build manifests, CI workflows, and any review or landing scripts. Identify the GitHub repository and default branch from the remote. If the project uses another tracker, report that delivery currently supports GitHub Issues and preserve its planning setup.
+Write `.agents/workflow.toml` using [the config reference](references/config.md). Discover commands, branch names and labels. Ask together for unresolved reviewer/data-sharing permissions and publishing authority. Default to a ready PR. Preserve project requirements in existing docs and link them via project.rules or review.extra_rules. Preserve dependency rules. Explain missing CI or required tools honestly.
 
-1. Find the existing ticket workflow. Keep a working procedure in place. Use `docs/agents/workflow.md` as the entry point, linking to the existing procedure if it lives elsewhere. Reconcile conflicting instructions with the owner when the choice changes privileges or the finish line.
-2. Use [the delivery guide](references/delivery.md) to fill only the gaps. Name the actual branch/worktree convention, permitted GitHub actions, relevant check commands, approved review method, human-acceptance signal and landing or PR handoff. For dependency changes, link the project’s policy or record its package manager, lockfile and update/check command from the repository. Preserve its version and release-age rules. For a project without packages, a line stating its tool prerequisites is sufficient. Verify commands against scripts, CI or manifests. Ask together for consequential choices the repository leaves open, such as permission to push a PR or send private code to a reviewer. Offer a ready PR as the default finish line. CI workflow names, installed CLIs and branch write access alone confer no merge or data-sharing authority.
-3. Compare [the ticket-writing guide](references/tickets.md) with the project’s planning instructions. Preserve the existing tracker, labels, domain language and PRD format. Add only missing guidance to the existing ticket guide, or copy the guide to `docs/agents/tickets.md` if the project has none.
-4. Add short pointers in the repository’s agent instructions for ticket implementation and ticket writing. Follow the existing AGENTS.md / CLAUDE.md linkage. Project documents must work from a fresh checkout without access to this skill's references.
-5. Walk one representative ticket through the instructions on paper. Check every referenced local path, identify the evidence for its finish line and show the owner what a human-review ticket would do differently. Show the diff and the next invocation. Publish setup changes only when authorized. If rerunning setup finds the same decisions already documented, leave the files alone.
+Use [the delivery guide](references/delivery.md) to identify project decisions, and [the ticket guide](references/tickets.md) for planning guidance missing from this repository. Link the published config, ticket guide and implement-ticket entry point from the agent instructions. Remove conflicting routing as part of the same setup edit. Keep the shared procedure in the pack.
+
+Find the pack by resolving this SKILL.md's installation symlink and going up from its skill directory to the checkout root. Run its scripts/workflow-config validate against the project file. Walk a normal issue and a human-review issue through the configured commands. Rerunning on the same decisions should yield no edits. Show the diff. Publish only when authorized.

@@ -1,10 +1,8 @@
 ---
 name: implement-ticket
-description: Deliver one ready GitHub issue using a project's published ticket workflow. Invoke with an issue number in a configured repository.
+description: Deliver a ready GitHub issue using the published project configuration and the shared ticket workflow.
 ---
 
-# Implement a ticket
+From the project's worktree, resolve the installation symlink for this SKILL.md. Use scripts/workflow-config from the checkout two directories above the skill directory. Run `workflow-config begin N` with the requested issue number. An existing issue run resumes with its original revisions.
 
-Start with the requested GitHub issue and the repository for the current checkout. Resolve the publishing remote and its default branch from GitHub or the remote’s advertised HEAD. Fetch that branch and read `docs/agents/workflow.md` from the fetched commit (for example, `git show FETCH_HEAD:docs/agents/workflow.md` immediately after the fetch). Read its linked policy documents at the same revision. If the entry point is missing, report that setup must be published before delivery can begin.
-
-Follow that workflow through its documented finish line. An explicit invocation authorizes the actions the project assigns to that invocation, subject to the user's current instructions. Resume an existing ticket branch or PR when present. Use the project’s checks, reviewer and landing route. Report the actual result and any remaining human handoff.
+Read workflow/workflow.md from the returned pack directory. Execute its commands from the project checkout using that pinned pack's scripts. Read the config and linked project rules with git show at the returned policy commit. Follow the project's publishing authority and the user's current instructions.

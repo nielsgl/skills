@@ -1,25 +1,19 @@
 # Ticket workflow skills
 
-Take a ready GitHub issue from implementation through review to the finish line its repository authorizes. Each project keeps its own workflow in Git so collaborators and agents on other machines can follow the same instructions.
+Deliver a ready GitHub issue from Codex or Claude Code using the same repository-owned policy and independent review tools.
 
-## Install
+## Install and use
 
-From a checkout of this repository, run:
+Clone this repository and run `./scripts/install`. It links skills into both `~/.agents/skills` and `~/.claude/skills`. Pass a destination to install for just one host. To uninstall these links run `./scripts/install --uninstall`. Keep the checkout in place.
 
-```sh
-./scripts/install
-```
+1. In the adopting project, use Matt Pocock's planning setup for tracker, labels and domain conventions.
+2. Invoke `$setup-project-workflow` in Codex or `/setup-project-workflow` in Claude Code. Review and publish the resulting project config and agent instructions.
+3. Invoke `$implement-ticket #123` or `/implement-ticket 123` in the project. Use the PR and check links from the final handoff.
 
-This links both skills into `~/.agents/skills`. Keep the checkout in place. Updating it updates the linked skills. Rerunning the installer preserves other skills and reports name conflicts. On another machine, clone this repository and run the same command.
+The pack needs Git, authenticated GitHub CLI, and Python 3.11+ (a locally installed uv-managed Python also works). Review needs the configured, signed-in Codex or Claude Code CLI. Only select providers approved to receive this project's code. Project checks and restrictive permissions remain project-owned.
 
-## Use in a project
+[Configuration](skills/setup-project-workflow/references/config.md) · [Delivery procedure](workflow/workflow.md) · [Review standard](workflow/review-standard.md) · [Ticket writing](skills/setup-project-workflow/references/tickets.md) · [Contributor instructions](AGENTS.md)
 
-1. Use Matt Pocock’s `$setup-matt-pocock-skills` to configure the issue tracker and planning conventions if you haven't already. Continue using his planning skills for PRDs and ticket breakdown.
-2. Open the project in a new Codex thread and enter `$setup-project-workflow`. It reads the existing instructions and CI, records how to check, review and deliver a ticket, and links the ticket-writing guidance where planning agents can find it. Inspect and publish the setup changes to the project’s default branch before the first ticket.
-3. In a fresh thread in that project, enter `$implement-ticket #123` with a ready issue number. The agent follows the published project workflow. A project can finish at a ready PR or opt into automatic landing through its own verified merge route. Tickets marked for human acceptance stay open for that handoff.
+## Verification
 
-## Dependencies
-
-Installation needs a POSIX shell and Git for the checkout. Delivery uses Codex, Git, a GitHub remote, and authenticated GitHub access with the permissions needed for the project’s chosen finish line. The project declares its own test tools, reviewer access and CI requirements during setup. Claude and native build tools are needed only when that project selects them. The pack adds no runtime packages.
-
-[Setup skill](skills/setup-project-workflow/SKILL.md) · [Implementation skill](skills/implement-ticket/SKILL.md) · [Ticket-writing guide](skills/setup-project-workflow/references/tickets.md) · [Contributor instructions](AGENTS.md)
+Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fixtures simulate GitHub and provider responses. They do not certify a repository's live CI or permissions.

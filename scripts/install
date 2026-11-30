@@ -1,22 +1,31 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-dest=${1:-"$HOME/.agents/skills"}
-mkdir -p -- "$dest"
-for skill in setup-project-workflow implement-ticket; do
-    entry=$dest/$skill
-    if [ -L "$entry" ] && [ "$(readlink "$entry")" = "$root/skills/$skill" ]; then
-        continue
-    fi
-    if [ -e "$entry" ] || [ -L "$entry" ]; then
-        echo "Existing skill at $entry. Choose which installation to keep." >&2
-        exit 1
-    fi
+mode=install
+if [ "${1:-}" = --uninstall ]; then mode=uninstall; shift; fi
+case $# in
+    0) set -- "$HOME/.agents/skills" "$HOME/.claude/skills" ;;
+    1|2) ;;
+    *) echo "usage: install [--uninstall] [destination [destination]]" >&2; exit 1 ;;
+esac
+for dest do
+    for source in "$root"/skills/*; do
+        entry=$dest/${source##*/}
+        if [ -L "$entry" ] && [ "$(readlink "$entry")" = "$source" ]; then continue; fi
+        if [ "$mode" = install ] && { [ -e "$entry" ] || [ -L "$entry" ]; }; then
+            echo "Existing skill at $entry" >&2
+            exit 1
+        fi
+    done
 done
-for skill in setup-project-workflow implement-ticket; do
-    entry=$dest/$skill
-    if [ ! -L "$entry" ]; then
-        ln -s "$root/skills/$skill" "$entry"
-    fi
-    echo "$entry"
+for dest do
+    if [ "$mode" = install ]; then mkdir -p "$dest"; fi
+    for source in "$root"/skills/*; do
+        entry=$dest/${source##*/}
+        if [ "$mode" = install ]; then
+            if [ ! -L "$entry" ]; then ln -s "$source" "$entry"; fi
+        elif [ -L "$entry" ] && [ "$(readlink "$entry")" = "$source" ]; then
+            rm "$entry"
+        fi
+    done
 done

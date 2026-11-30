@@ -1,0 +1,29 @@
+# Project settings
+
+Write TOML using the real project values. Read project rules from the published default branch. The reviewer list authorizes sending this repository's ticket and code to those providers. Ask the owner before enabling a new provider. A project with no CI can prepare the config, but cannot claim a green ready PR until the configured jobs exist and run.
+
+```toml
+finish = "pr"
+branch_prefix = "agent/issue-"
+owners = ["github-login"]
+
+[review]
+reviewers = ["codex"]
+required = "codex"
+timeout = 600
+# extra_rules = "docs/agents/review-project.md"
+
+[checks]
+setup = []
+focused = "make test-one"
+fast = "make check"
+# native = "make platform-check"
+# native_paths = ["app/**"]
+# app_smoke = "make smoke"
+
+[ci]
+workflow = "ci.yml"           # GitHub Actions workflow filename
+required_checks = ["tests"]   # exact job display names, including matrix suffixes
+```
+
+Optional `repo` and `default_branch` assertions must match GitHub. Under `[labels]`, ready, human and operator default to ready-for-agent, human-review and needs-operator. Under `[project]`, rules names the project-only procedure. An empty owner list gives nobody GitHub human-approval authority. The ready-PR stage performs no merge.
