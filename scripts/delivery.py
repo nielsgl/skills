@@ -75,13 +75,17 @@ def pr_info(s, number, partial):
     return pr
 
 
-def repair_diff(start, head):
+def repair_diff(start, head, upstream):
     chain = git("rev-list", "--first-parent", head).splitlines()
     need(start in chain, "Repair history was rewritten; original reviewed head must be on the first-parent chain")
     patches = []
     for sha in reversed(chain[:chain.index(start)]):
         parents = git("show", "-s", "--format=%P", sha).split()
         need(len(parents) <= 2, "Cannot isolate an octopus merge")
+        if len(parents) == 2 and git("merge-base", parents[1], upstream) != parents[1]:
+            # A topic merge imports actual ticket changes through its second parent.
+            patches.append(git("diff", "--no-ext-diff", parents[0], sha))
+            continue
         mode = ["--remerge-diff"] if len(parents) == 2 else []
         patches.append(git("show", "--format=", "--no-ext-diff", *mode, sha))
     return "\n".join(filter(None, patches))
@@ -114,15 +118,19 @@ def review(area, s, c, pr, opt):
     head = pr["headRefOid"]
     need(not old or old["pr"] == pr["number"], "Existing review belongs to another PR")
     stage = old.get("next", "broad")
-    if stage == "done":
-        need(head == old["head"], "Candidate changed after qualification")
+    if stage == "done" and head == old["head"]:
         return old
+    late_change = stage == "done"
+    if late_change:
+        stage = "late"
     need(stage != "blocked", "Final review left a material unresolved finding; report the decision")
     if opt.decisions is None and old.get("head") == head and old.get("pending"):
         return old
     decisions = assess(old.get("pending", {}), opt.decisions)
     fixed = any(r["action"] == "fixed" for r in decisions.values())
-    if old:
+    if stage == "adjudicate":
+        need(not fixed, "A material final finding remains; report it to the owner")
+    if old and not late_change:
         need((old["head"] != head) == fixed, "A fixed finding needs a new commit; an unrelated change cannot qualify")
         if not fixed:
             stage = "done"
@@ -136,14 +144,19 @@ def review(area, s, c, pr, opt):
         history.append(dict(stage="disposition", head=head, decisions=decisions, reason=opt.nonbehavioral))
         save(path, result)
         return result
+    upstream = f"refs/remotes/origin/{s['branch']}"
+    git("fetch", "--quiet", "origin", f"+refs/heads/{s['branch']}:{upstream}")
     context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
     if stage == "broad":
-        git("fetch", "--quiet", "origin", f"+refs/heads/{s['branch']}:refs/remotes/origin/{s['branch']}")
         base = git("merge-base", head, f"refs/remotes/origin/{s['branch']}")
         diff = git("diff", "--no-ext-diff", base, head)
     else:
         base = old["head"]
-        diff = repair_diff(base, head)
+        diff = repair_diff(base, head, upstream)
+        if late_change and not diff:
+            history.append(dict(stage="carry_forward", base=base, head=head, reason="No ticket delta"))
+            save(path, result)
+            return result
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
         if rules:
@@ -153,7 +166,7 @@ def review(area, s, c, pr, opt):
               f"Prior findings: {json.dumps(old.get('pending', {}))}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
-    names = [required] if stage == "final" else c["review"]["reviewers"]
+    names = [required] if stage in {"final", "late", "late_verify"} else c["review"]["reviewers"]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
         futures = {}
         for name in names:
@@ -167,7 +180,8 @@ def review(area, s, c, pr, opt):
     pending = {f"{name}-{i}": item for name, response in reports.items()
                for i, item in enumerate(response.get("report", {}).get("must_fix", []), 1)}
     history.append(dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports))
-    result.update(pending=pending, next={"broad": "repair", "repair": "final", "final": "adjudicate"}[stage]
+    result.update(pending=pending, next={"broad": "repair", "repair": "final", "final": "adjudicate",
+                                         "late": "late_verify", "late_verify": "adjudicate"}[stage]
                   if pending else "done")
     save(path, result)
     return result
@@ -185,12 +199,6 @@ def dispatch(entry, args):
     with locked(area / "lock"):
         pr = pr_info(state, opt.pr, opt.partial)
         if entry == "review":
-            path = area / "review.json"
-            if path.exists() and read(path)["next"] == "adjudicate" and opt.decisions:
-                prev = read(path)
-                decisions = assess(prev["pending"], opt.decisions)
-                need(all(v["action"] == "not_confirmed" for v in decisions.values()),
-                     "A material final finding remains; report it to the owner")
             return review(area, state, c, pr, opt)
         from finish import finish
         return finish(area, state, c, pr, opt)

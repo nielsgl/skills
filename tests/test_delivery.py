@@ -72,7 +72,7 @@ class RepairScopeTest(unittest.TestCase):
             Path("product").write_text("manual resolution\n")
             git("add", "product")
             git("commit", "-qm", "resolve")
-            scope = repair_diff(reviewed, git("rev-parse", "HEAD"))
+            scope = repair_diff(reviewed, git("rev-parse", "HEAD"), "trunk")
             self.assertIn("repair-only", scope)
             self.assertIn("manual resolution", scope)
             self.assertNotIn("unrelated-upstream-only", scope)
@@ -123,6 +123,68 @@ class ReviewSequenceTest(unittest.TestCase):
             self.assertEqual(result["next"], "adjudicate" if case == "blocked" else "done")
             self.assertEqual(provider.call_count, len(reports))
             if case != "blocked":
-                pr["headRefOid"] = "changed"
-                with self.assertRaisesRegex(ValueError, "changed"):
-                    invoke()
+                self.assertEqual(invoke(), result)
+
+class LateFixTest(unittest.TestCase):
+    def test_qualification_after_change(self):
+        from pack import config, save
+        for case in ("main", "conflict", "topic", "fix_passes", "fix_fails"):
+            with self.subTest(case=case), fixture() as area:
+                git("switch", "-qc", "ticket")
+                reviewed = change("product", "reviewed\n")
+                pr = dict(number=8, body="claims", headRefOid=reviewed)
+                state = dict(repo="a/b", issue=4, branch="trunk", policy=git("rev-parse", "trunk"), revision="pack")
+                c = config(BASIC)
+                c["review"]["reviewers"].append("codex")
+                args = SimpleNamespace(decisions=None, nonbehavioral=None)
+                save(area/"review.json", dict(pr=8, head=reviewed, next="done", pending={}))
+                if case in ("main", "conflict", "topic"):
+                    branch = "trunk"
+                    if case == "topic":
+                        git("switch", "-qc", "side", "trunk")
+                        branch = "side"
+                    else:
+                        git("switch", "-q", branch)
+                    change("upstream", "branch addition")
+                    if case == "conflict":
+                        change("product", "upstream\n")
+                    if branch == "trunk":
+                        git("push", "-q", "origin", branch)
+                    git("switch", "-q", "ticket")
+                    if case == "conflict":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            git("merge", branch)
+                        change("product", "manual resolution")
+                    else:
+                        git("merge", "--no-edit", branch)
+                else:
+                    change("ci", "late change")
+                pr["headRefOid"] = git("rev-parse", "HEAD")
+                responses = [BUG, BUG if case == "fix_fails" else OK] if case.startswith("fix") else [OK]
+                with patch("delivery.gh", return_value={}), patch("delivery.provider", side_effect=responses) as runner:
+                    def invoke():
+                        return review(area, state, c, pr, args)
+                    first = invoke()
+                    self.assertEqual(invoke(), first)
+                    if case == "main":
+                        runner.assert_not_called()
+                        self.assertEqual(first["next"], "done")
+                    elif case in ("topic", "conflict"):
+                        prompt = runner.call_args.args[1]
+                        self.assertIn("manual resolution" if case == "conflict" else "branch addition", prompt)
+                        self.assertEqual(runner.call_count, 1)
+                    else:
+                        self.assertEqual(first["next"], "late_verify")
+                        decisions = area/"choices"
+                        decisions.write_text(json.dumps({"claude-1":dict(action="fixed", evidence="regression check")}))
+                        args.decisions = str(decisions)
+                        pr["headRefOid"] = change("ci", "corrected")
+                        final = invoke()
+                        self.assertEqual([c.args[0] for c in runner.call_args_list], ["claude", "claude"])
+                        if case == "fix_fails":
+                            pr["headRefOid"] = change("ci", "another change")
+                            with self.assertRaisesRegex(ValueError, "material final"):
+                                invoke()
+                        else:
+                            self.assertEqual(final["next"], "done")
+                        self.assertEqual(runner.call_count, 2)
