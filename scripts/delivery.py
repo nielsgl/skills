@@ -133,9 +133,9 @@ def review(area, s, c, pr, opt):
         base = old["head"]
         diff = repair_diff(base, head)
     standard = (ROOT / "workflow/review-standard.md").read_text()
-    rules = c["review"]["extra_rules"]
-    if rules:
-        standard += "\n" + git("show", f"{s['policy']}:{rules}")
+    for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
+        if rules:
+            standard += "\n" + git("show", f"{s['policy']}:{rules}")
     scope = "Review all material defects." if stage == "broad" else "Review only these repairs and affected callers."
     prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
               f"Prior findings: {json.dumps(old.get('pending', {}))}\nDispositions: {json.dumps(decisions)}\n"
