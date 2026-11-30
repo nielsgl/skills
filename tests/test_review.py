@@ -14,3 +14,14 @@ class ReviewTest(unittest.TestCase):
     def test_missing_disposition(self):
         with self.assertRaises(ValueError):
             assess(["claude-1"], None)
+
+class ProviderOptionsTest(unittest.TestCase):
+    def test_model_and_effort(self):
+        from delivery import provider
+        from unittest.mock import patch
+        for name in ["codex", "claude"]:
+            with self.subTest(provider=name), patch("delivery.subprocess.run", side_effect=OSError("offline")) as cli:
+                provider(name, "prompt", 30, {"model":"example-model","effort":"high"})
+                args = cli.call_args.args[0]
+                self.assertEqual(args[args.index("--model")+1], "example-model")
+                self.assertIn('model_reasoning_effort="high"' if name == "codex" else "--effort", args)

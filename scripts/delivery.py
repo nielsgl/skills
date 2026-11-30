@@ -34,7 +34,7 @@ def validate(report):
     return report
 
 
-def provider(name, prompt, timeout):
+def provider(name, prompt, timeout, settings):
     with tempfile.TemporaryDirectory() as directory:
         schema = Path(directory) / "schema.json"
         output = Path(directory) / "result.json"
@@ -47,6 +47,15 @@ def provider(name, prompt, timeout):
             args = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
                     "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
                     "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
+        options = []
+        if settings["model"]:
+            options.extend(["--model", settings["model"]])
+        if settings["effort"]:
+            if name == "claude":
+                options.extend(["--effort", settings["effort"]])
+            else:
+                options.extend(["-c", "model_reasoning_effort=" + json.dumps(settings["effort"])])
+        args[2:2] = options
         raw = ""
         try:
             proc = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout)
@@ -173,8 +182,10 @@ def review(area, s, c, pr, opt):
             role = "Trace promised behavior from entry point through real boundaries."
             if name == required:
                 role = "Hunt material defects and regressions." + (" " + role if len(names) == 1 else "")
-            futures[name] = pool.submit(provider, name, prompt + role, c["review"]["timeout"])
+            futures[name] = pool.submit(provider, name, prompt + role, c["review"]["timeout"], c["review"][name])
         reports = {name: future.result() for name, future in futures.items()}
+    for name, response in reports.items():
+        response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     pending = {f"{name}-{i}": item for name, response in reports.items()
