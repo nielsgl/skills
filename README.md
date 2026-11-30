@@ -18,4 +18,6 @@ The pack needs Git, authenticated GitHub CLI, and Python 3.11+ (a locally instal
 
 Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fixtures simulate GitHub and provider responses. They do not certify a repository's live CI or permissions.
 
-Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery can open a PR and report `ci: unconfigured`. Add the real workflow and expected job names when the CI ticket lands.
+Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
+
+Use `scripts/finish` for the checked PR handoff. The existing `scripts/land` command is an alias.

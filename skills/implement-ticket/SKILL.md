@@ -3,6 +3,8 @@ name: implement-ticket
 description: Deliver a ready GitHub issue using the published project configuration and the shared ticket workflow.
 ---
 
-From the project's worktree, resolve the installation symlink for this SKILL.md. Use scripts/workflow-config from the checkout two directories above the skill directory. Run `workflow-config begin N` with the requested issue number. An existing issue run resumes with its original revisions.
+From the project's worktree, resolve the installation symlink for this SKILL.md. Use scripts/workflow-config from the checkout two directories above the skill directory. Run `workflow-config begin N` with the requested issue number. Use the stable ticket session identifier for the worker claim. Codex defaults to CODEX_THREAD_ID. On Claude Code pass `--worker "${CLAUDE_SESSION_ID}"` if available; otherwise generate a UUID once and reuse it for this session. If another worker owns the issue, report the existing worktree and worker instead of starting over. Reuse the original pinned revisions on retries.
+
+A successful finish releases the local worker. If deliberately ending an unfinished attempt, the owning session can run `workflow-config release N --worker ID`. Use `begin N --fresh --worker ID` only for an explicitly new or reopened attempt after release. Prior results stay archived. GitHub assignments identify the responsible account; independent clones using the same account do not share the local worker claim.
 
 Read workflow/workflow.md from the returned pack directory. Execute its commands from the project checkout using that pinned pack's scripts. Read the config and linked project rules with git show at the returned policy commit. Follow the project's publishing authority and the user's current instructions.
