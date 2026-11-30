@@ -1,0 +1,158 @@
+"""Shared configuration and pinned execution for a GitHub ticket."""
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ".agents/workflow.toml"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE, **kwargs).stdout.strip()
+
+
+def git(*args):
+    return run("git", *args)
+
+
+def gh(*args):
+    return json.loads(run("gh", *args))
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
+        json.dump(value, temp, indent=2)
+        temp.write("\n")
+    os.replace(temp.name, path)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def storage():
+    return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "ticket-workflow"
+
+
+@contextlib.contextmanager
+def locked(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+DEFAULTS = {
+    "repo": "", "default_branch": "", "branch_prefix": "agent/issue-", "finish": "pr",
+    "owners": [], "project": {"rules": ""},
+    "labels": {"ready": "ready-for-agent", "human": "human-review", "operator": "needs-operator"},
+    "checks": {"setup": [], "focused": "", "fast": "", "native": "", "native_paths": [], "app_smoke": ""},
+    "review": {"reviewers": [], "required": "", "timeout": 600, "extra_rules": ""},
+    "ci": {"workflow": "", "required_checks": []},
+}
+
+
+def merge_defaults(raw, defaults, prefix=""):
+    need(type(raw) is dict, f"{prefix} must be a table")
+    need(not (raw.keys() - defaults.keys()), f"Unknown settings in {prefix or 'root'}: {raw.keys() - defaults.keys()}")
+    result = {}
+    for key, default in defaults.items():
+        value = raw.get(key, default)
+        name = prefix + key
+        need(type(value) is type(default), f"Invalid type for {name}")
+        if isinstance(default, dict):
+            value = merge_defaults(value, default, name + ".")
+        elif isinstance(default, list):
+            need(all(type(v) is str and v.strip() for v in value), f"Expected strings in {name}")
+        result[key] = value
+    return result
+
+
+def config(source):
+    c = merge_defaults(tomllib.loads(source), DEFAULTS)
+    r = c["review"]
+    providers = r["reviewers"]
+    need(providers and set(providers) <= {"claude", "codex"} and len(providers) == len(set(providers)),
+         "Select one or both distinct review providers")
+    need(r["required"] in providers and r["timeout"] > 0, "Select an enabled required reviewer and positive timeout")
+    need(c["finish"] in {"land", "pr"}, "Invalid finish")
+    need(c["checks"]["fast"].strip(), "Set the actual fast check")
+    need(c["ci"]["workflow"] and c["ci"]["required_checks"], "Identify the CI workflow file and expected job names")
+    need(not c["checks"]["native_paths"] or c["checks"]["native"], "Native path rules need a command")
+    labels = list(c["labels"].values())
+    need(all(labels) and len(set(labels)) == 3, "Use three distinct labels")
+    for path in (c["project"]["rules"], r["extra_rules"]):
+        need(not Path(path).is_absolute() and ".." not in Path(path).parts, "Rules must be repository-relative")
+    return c
+
+
+def begin(issue):
+    repo = gh("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
+    name, branch = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
+    area = storage() / str(issue)
+    path = area / "run.json"
+    with locked(area / "lock"):
+        if path.exists():
+            state = read(path)
+            need(state["repo"] == name, "Existing run belongs to another repository")
+            return state
+        git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        base = git("rev-parse", f"refs/remotes/origin/{branch}")
+        c = config(git("show", f"{base}:{CONFIG}"))
+        need(c["repo"].lower() in {"", name.lower()} and c["default_branch"] in {"", branch},
+             "Project config disagrees with the GitHub repository or base")
+        rev = git("-C", str(ROOT), "rev-parse", "HEAD")
+        pack = area / "pack"
+        if not pack.exists():
+            git("clone", "--quiet", "--no-checkout", str(ROOT), str(pack))
+        git("-C", str(pack), "checkout", "--quiet", "--detach", rev)
+        for rules in (c["project"]["rules"], c["review"]["extra_rules"]):
+            if rules:
+                git("show", f"{base}:{rules}")
+        state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
+        save(path, state)
+        return state
+
+
+def ticket(issue):
+    area = storage() / str(issue)
+    s = read(area / "run.json")
+    need(Path(s["pack"]).resolve() == ROOT and git("-C", str(ROOT), "rev-parse", "HEAD") == s["revision"]
+         and not git("-C", str(ROOT), "status", "--porcelain"), "Run the clean pinned pack printed by begin")
+    return area, s, config(git("show", f"{s['policy']}:{CONFIG}"))
+
+
+def main():
+    entry, *args = sys.argv[1:]
+    if entry == "workflow-config":
+        parser = argparse.ArgumentParser()
+        cmd = parser.add_subparsers(dest="cmd", required=True)
+        cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
+        cmd.add_parser("begin").add_argument("issue", type=int)
+        opt = parser.parse_args(args)
+        result = begin(opt.issue) if opt.cmd == "begin" else config(Path(opt.file).read_text())
+    else:
+        from delivery import dispatch
+        result = dispatch(entry, args)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

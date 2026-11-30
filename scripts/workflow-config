@@ -1,0 +1,13 @@
+#!/bin/sh
+# Use the same Python interpreter for every pack command.
+set -eu
+script=$(dirname "$0")/pack.py
+entry=$(basename "$0")
+if python3 -c 'import tomllib' >/dev/null 2>&1; then
+    exec python3 "$script" "$entry" "$@"
+fi
+if command -v uv >/dev/null; then
+    exec uv run --offline --no-project --python '>=3.11' python "$script" "$entry" "$@"
+fi
+echo 'Install Python 3.11+ or make a uv-managed Python 3.11+ available.' >&2
+exit 1
