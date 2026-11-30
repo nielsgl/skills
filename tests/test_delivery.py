@@ -91,6 +91,7 @@ class ReviewSequenceTest(unittest.TestCase):
 
     def exercise(self, case, area):
         git("switch", "-qc", "ticket")
+        change("guide.md", "Original prose")
         first = change("product", "candidate")
         s = dict(repo="a/b", issue=4, branch="trunk", policy=git("rev-parse", "trunk"), revision="pack")
         from pack import config
@@ -113,11 +114,11 @@ class ReviewSequenceTest(unittest.TestCase):
                 stage = result["next"]
                 action = "not_confirmed" if case == "dismissed" else "fixed"
                 if action == "fixed":
-                    pr["headRefOid"] = change(stage, "repair")
+                    pr["headRefOid"] = change("guide.md" if case == "docs" and stage == "final" else stage, "repair")
                 choices = {k:dict(action=action, evidence="verified code path") for k in result["pending"]}
                 decisions.write_text(json.dumps(choices))
                 args.decisions = str(decisions)
-                args.nonbehavioral = "comment-only" if case == "docs" and stage == "final" else None
+                args.nonbehavioral = "comment-only" if case in {"docs", "final"} and stage == "final" else None
                 result = invoke()
             self.assertEqual(result["next"], "adjudicate" if case == "blocked" else "done")
             self.assertEqual(provider.call_count, len(reports))

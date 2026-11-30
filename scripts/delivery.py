@@ -87,6 +87,18 @@ def repair_diff(start, head):
     return "\n".join(filter(None, patches))
 
 
+def prose_edit(start, head):
+    """Conservatively skip a reviewer only for edits to existing prose documents."""
+    changes = git("diff", "--name-status", "--no-renames", start, head).splitlines()
+    for change in changes:
+        kind, path = change.split("\t", 1)
+        if kind != "M" or Path(path).suffix.lower() not in {".md", ".rst", ".txt"}:
+            return False
+        if path.startswith((".github/", "scripts/", "tests/")):
+            return False
+    return bool(changes)
+
+
 def assess(ids, filename):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
@@ -114,7 +126,7 @@ def review(area, s, c, pr, opt):
         need((old["head"] != head) == fixed, "A fixed finding needs a new commit; an unrelated change cannot qualify")
         if not fixed:
             stage = "done"
-        if stage == "final" and opt.nonbehavioral:
+        if stage == "final" and opt.nonbehavioral and prose_edit(old["head"], head):
             need(opt.nonbehavioral.strip(), "Explain why the change has no behavioral effect")
             stage = "done"
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
