@@ -28,6 +28,9 @@ def finish(area, state, c, pr, opt):
     need(result["pr"] == pr["number"] and result["repo"] == state["repo"] and result["head"] == pr["headRefOid"]
          and result["revision"] == state["revision"] and result["policy"] == state["policy"]
          and result["next"] == "done", "Current PR head lacks a completed qualifying review")
+    if not c["ci"]["workflow"]:
+        return dict(outcome="blocked", handoff="open_pr", pr=pr["url"], head=result["head"],
+                    ci="unconfigured", reason="Local checks only; automatic landing unavailable")
     checks = ci_status(state, c, pr)
     issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
     need(issue["state"] == "open", "Ticket no longer open")

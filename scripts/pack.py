@@ -90,8 +90,9 @@ def config(source):
          "Select one or both distinct review providers")
     need(r["required"] in providers and r["timeout"] > 0, "Select an enabled required reviewer and positive timeout")
     need(c["finish"] in {"land", "pr"}, "Invalid finish")
-    need(c["checks"]["fast"].strip(), "Set the actual fast check")
-    need(c["ci"]["workflow"] and c["ci"]["required_checks"], "Identify the CI workflow file and expected job names")
+
+    need(bool(c["ci"]["workflow"]) == bool(c["ci"]["required_checks"]),
+         "Provide both the CI workflow and expected jobs, or leave both unset")
     need(not c["checks"]["native_paths"] or c["checks"]["native"], "Native path rules need a command")
     labels = list(c["labels"].values())
     need(all(labels) and len(set(labels)) == 3, "Use three distinct labels")

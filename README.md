@@ -17,3 +17,5 @@ The pack needs Git, authenticated GitHub CLI, and Python 3.11+ (a locally instal
 ## Verification
 
 Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fixtures simulate GitHub and provider responses. They do not certify a repository's live CI or permissions.
+
+Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery can open a PR and report `ci: unconfigured`. Add the real workflow and expected job names when the CI ticket lands.

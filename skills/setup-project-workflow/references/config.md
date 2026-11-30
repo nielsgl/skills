@@ -1,6 +1,6 @@
 # Project settings
 
-Write TOML using the real project values. Read project rules from the published default branch. The reviewer list authorizes sending this repository's ticket and code to those providers. Ask the owner before enabling a new provider. A project with no CI can prepare the config, but cannot claim a green ready PR until the configured jobs exist and run.
+Write TOML using the real project values. Read project rules from the published default branch. The reviewer list authorizes sending this repository's ticket and code to those providers. Ask the owner before enabling a new provider. When CI is a future ticket, omit the whole ci table. Setup and review work immediately. The finish command reports an open PR with CI unconfigured. Keep both the workflow and job list absent until real jobs exist. Omit the fast command if the project only has individual checks; document and run those instead.
 
 ```toml
 finish = "pr"
