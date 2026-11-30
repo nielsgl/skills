@@ -20,3 +20,32 @@ class CiTest(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         ci_status(*args)
+
+class NoCiTest(unittest.TestCase):
+    def test_handoff_without_ci(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from types import SimpleNamespace
+        from pack import save
+        from finish import finish
+        with TemporaryDirectory() as temp:
+            area = Path(temp)
+            s = dict(repo="a/b", policy="base", revision="pack")
+            pr = dict(number=1, headRefOid="sha", url="pr")
+            save(area/"review.json", dict(s, pr=1, head="sha", next="done"))
+            for status, labels, head, expected in [
+                ("open", [], "sha", "ready_pr"), ("open", ["human"], "sha", "waiting_for_human"),
+                ("closed", [], "sha", None), ("open", [], "other", None)
+            ]:
+                issue = dict(state=status, labels=[dict(name=n) for n in labels])
+                with self.subTest(expected=expected), patch("finish.gh", return_value=issue), patch(
+                    "delivery.pr_info", return_value=dict(headRefOid=head)
+                ), patch("finish.ci_status", side_effect=AssertionError):
+                    args = (area,s,dict(ci=dict(workflow=""),labels=dict(human="human")),pr,
+                            SimpleNamespace(pr=1,issue=2,partial=False))
+                    if expected:
+                        result = finish(*args)
+                        self.assertEqual((result["outcome"], result["ci"]), (expected,"unconfigured"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            finish(*args)
