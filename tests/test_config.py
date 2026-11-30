@@ -39,3 +39,19 @@ class ConfigTest(unittest.TestCase):
                        dict(labels=[dict(name="needs-operator")]), dict(issue_dependencies_summary=dict(blocked_by=1))):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 require_ready(dict(issue, **fields), c)
+
+class ClaimTest(unittest.TestCase):
+    def test_racing_claim(self):
+        from pack import claim
+        from unittest.mock import patch
+        me = dict(login="me")
+        theirs = dict(login="another")
+        with patch("pack.gh", side_effect=[me, {}, dict(assignees=[me, theirs]), {}]) as api:
+            with self.assertRaisesRegex(ValueError, "exclusively"):
+                claim("a/b", 3, dict(assignees=[]))
+            self.assertIn("DELETE", api.call_args.args)
+            self.assertIn("assignees[]=me", api.call_args.args)
+        with patch("pack.gh", return_value=me) as api:
+            with self.assertRaisesRegex(ValueError, "already assigned"):
+                claim("a/b", 3, dict(assignees=[theirs]))
+            self.assertEqual(api.call_count, 1)

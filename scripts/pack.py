@@ -110,24 +110,51 @@ def require_ready(issue, c):
     need(type(count) is int and count == 0, "Ticket dependencies are unknown or still open")
 
 
-def begin(issue):
+def claim(repo, number, issue):
+    login = gh("api", "user")["login"]
+    endpoint = f"repos/{repo}/issues/{number}"
+    owners = {a["login"].casefold() for a in issue["assignees"]}
+    need(not owners - {login.casefold()}, f"Issue already assigned to {', '.join(sorted(owners))}")
+    if not owners:
+        gh("api", "--method", "POST", endpoint + "/assignees", "-f", f"assignees[]={login}")
+        owners = {a["login"].casefold() for a in gh("api", endpoint)["assignees"]}
+        if owners != {login.casefold()}:
+            if login.casefold() in owners:
+                gh("api", "--method", "DELETE", endpoint + "/assignees", "-f", f"assignees[]={login}")
+            raise ValueError("Could not acquire the issue claim exclusively")
+
+
+def begin(issue, worker, fresh=False):
+    need(worker, "Supply --worker with a stable identifier for this ticket session")
     repo = gh("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
     name, branch = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
     area = storage() / str(issue)
     path = area / "run.json"
     with locked(area / "lock"):
+        previous = None
         if path.exists():
             state = read(path)
             need(state["repo"] == name, "Existing run belongs to another repository")
-            return state
+            if fresh:
+                need(not state.get("worker") and state.get("released"), "Release the active attempt before --fresh")
+                previous = state
+            else:
+                need(state.get("worker") in (None, worker),
+                     f"Already active in {state.get('worktree')} (worker {state.get('worker')})")
+                resumed = dict(state, worker=worker, released=False)
+                if resumed != state:
+                    save(path, resumed)
+                return resumed
         git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
         base = git("rev-parse", f"refs/remotes/origin/{branch}")
         c = config(git("show", f"{base}:{CONFIG}"))
         need(c["repo"].lower() in {"", name.lower()} and c["default_branch"] in {"", branch},
              "Project config disagrees with the GitHub repository or base")
-        require_ready(gh("api", f"repos/{name}/issues/{issue}"), c)
+        issue_data = gh("api", f"repos/{name}/issues/{issue}")
+        require_ready(issue_data, c)
+        attempt = Path(tempfile.mkdtemp(dir=area, prefix="attempt-")) if previous else area
         rev = git("-C", str(ROOT), "rev-parse", "HEAD")
-        pack = area / "pack"
+        pack = attempt / "pack"
         if not pack.exists():
             git("clone", "--quiet", "--no-checkout", str(ROOT), str(pack))
         git("-C", str(pack), "checkout", "--quiet", "--detach", rev)
@@ -135,6 +162,10 @@ def begin(issue):
             if rules:
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
+        claim(name, issue, issue_data)
+        state.update(worker=worker, released=False, worktree=git("rev-parse", "--show-toplevel"))
+        if previous:
+            save(Path(previous["pack"]).parent / "archived-run.json", previous)
         save(path, state)
         return state
 
@@ -144,7 +175,7 @@ def ticket(issue):
     s = read(area / "run.json")
     need(Path(s["pack"]).resolve() == ROOT and git("-C", str(ROOT), "rev-parse", "HEAD") == s["revision"]
          and not git("-C", str(ROOT), "status", "--porcelain"), "Run the clean pinned pack printed by begin")
-    return area, s, config(git("show", f"{s['policy']}:{CONFIG}"))
+    return Path(s["pack"]).parent, s, config(git("show", f"{s['policy']}:{CONFIG}"))
 
 
 def main():
@@ -153,9 +184,24 @@ def main():
         parser = argparse.ArgumentParser()
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
-        cmd.add_parser("begin").add_argument("issue", type=int)
+        start = cmd.add_parser("begin")
+        start.add_argument("--fresh", action="store_true")
+        for command in (start, cmd.add_parser("release")):
+            command.add_argument("issue", type=int)
+            command.add_argument("--worker", default=os.environ.get("CODEX_THREAD_ID"))
         opt = parser.parse_args(args)
-        result = begin(opt.issue) if opt.cmd == "begin" else config(Path(opt.file).read_text())
+        if opt.cmd == "validate":
+            result = config(Path(opt.file).read_text())
+        elif opt.cmd == "begin":
+            result = begin(opt.issue, opt.worker, opt.fresh)
+        else:
+            area = storage() / str(opt.issue)
+            with locked(area / "lock"):
+                record = read(area / "run.json")
+                need(opt.worker and record.get("worker") == opt.worker, "Only the owning worker can release its attempt")
+                record.update(worker=None, released=True)
+                save(area / "run.json", record)
+                result = {"released": opt.issue}
     else:
         from delivery import dispatch
         result = dispatch(entry, args)

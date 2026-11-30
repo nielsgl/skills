@@ -46,15 +46,25 @@ def change(filename, content):
 class PinnedConfigTest(unittest.TestCase):
     def test_published_policy_and_resume(self):
         with fixture(), patch("pack.gh", side_effect=lambda *args: dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
-                    if args[0] == "repo" else dict(state="open", labels=[dict(name="ready-for-agent")],
+                    if args[0] == "repo" else dict(login="me") if args[-1] == "user" else dict(state="open", assignees=[dict(login="me")], labels=[dict(name="ready-for-agent")],
                                                   issue_dependencies_summary=dict(blocked_by=0))):
             base = git("rev-parse", "HEAD")
             change(".agents/workflow.toml", BASIC.replace('["claude"]', '["codex"]'))
-            state = begin(4)
+            state = begin(4, "session")
             self.assertEqual(state["policy"], base)
-            self.assertEqual(begin(4), state)
+            self.assertEqual(begin(4, "session"), state)
             with patch("pack.ROOT", Path(state["pack"])):
                 self.assertEqual(ticket(4)[2]["review"]["required"], "claude")
+
+            with self.assertRaisesRegex(ValueError, "Already active"):
+                begin(4, "other")
+            with self.assertRaisesRegex(ValueError, "active attempt"):
+                begin(4, "session", fresh=True)
+            from pack import save, read, storage
+            save(storage()/"4/run.json", dict(state, worker=None, released=True))
+            fresh = begin(4, "other", fresh=True)
+            self.assertNotEqual(fresh["pack"], state["pack"])
+            self.assertEqual(read(Path(state["pack"]).parent/"archived-run.json")["revision"], state["revision"])
 
 
 class RepairScopeTest(unittest.TestCase):

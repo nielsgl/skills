@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from pack import ROOT, gh, git, locked, need, read, run, save, ticket
+from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket
 
 FINDING = {"type": "object", "additionalProperties": False,
            "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence")},
@@ -195,10 +195,14 @@ def dispatch(entry, args):
     parser.add_argument("--decisions")
     parser.add_argument("--nonbehavioral", help="why the post-repair edit affects only documentation/comments")
     opt = parser.parse_args(args)
-    area, state, c = ticket(opt.issue)
-    with locked(area / "lock"):
+    shared = storage() / str(opt.issue)
+    with locked(shared / "lock"):
+        area, state, c = ticket(opt.issue)
         pr = pr_info(state, opt.pr, opt.partial)
         if entry == "review":
             return review(area, state, c, pr, opt)
         from finish import finish
-        return finish(area, state, c, pr, opt)
+        result = finish(area, state, c, pr, opt)
+        state.update(worker=None, released=True)
+        save(shared / "run.json", state)
+        return result
