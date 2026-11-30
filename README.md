@@ -21,3 +21,5 @@ Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fix
 Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
 
 Use `scripts/finish` for the checked PR handoff. The existing `scripts/land` command is an alias.
+
+To continue an abandoned active session on this checkout, ask the new thread to take over the issue. The installed `scripts/workflow-config begin N --takeover --worker NEW` transfers the existing attempt and records the previous worker, replacement and time. Use the returned pack path for later review and finish commands.

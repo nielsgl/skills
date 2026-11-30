@@ -1,11 +1,13 @@
 """Shared configuration and pinned execution for a GitHub ticket."""
 import argparse
 import contextlib
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -125,7 +127,34 @@ def claim(repo, number, issue):
             raise ValueError("Could not acquire the issue claim exclusively")
 
 
-def begin(issue, worker, fresh=False):
+def take_over(path, state, worker, expected):
+    old_worker = state.get("worker")
+    need(old_worker and not state.get("released"), "No active claim to take over; use begin")
+    events = state.get("takeovers", [])
+    if old_worker == worker:
+        need(events and events[-1]["to"] == worker and expected in (None, events[-1]["from"]),
+             "This worker already owns the claim; use begin")
+        return state
+    need(expected in (None, old_worker), "The observed worker no longer owns the claim")
+    # Each worker uses a different pinned checkout. Even an older pack's ticket()
+    # rejects its own path after transfer; review state stays in the shared parent.
+    source = Path(state["pack"])
+    new_pack = Path(tempfile.mkdtemp(prefix="pack-", dir=source.parent))
+    try:
+        git("clone", "--quiet", "--no-checkout", str(source), str(new_pack))
+        git("-C", str(new_pack), "checkout", "--quiet", "--detach", state["revision"])
+        event = {"from": old_worker, "to": worker, "at": datetime.now(timezone.utc).isoformat()}
+        transferred = dict(state, pack=str(new_pack), worker=worker, takeovers=[*events, event])
+        save(path, transferred)
+    except Exception:
+        shutil.rmtree(new_pack)
+        raise
+    return transferred
+
+
+def begin(issue, worker, fresh=False, takeover=False, expected=None):
+    need(not (fresh and takeover), "Choose either --fresh or --takeover")
+    need(expected is None or takeover, "--from-worker requires --takeover")
     need(worker, "Supply --worker with a stable identifier for this ticket session")
     repo = gh("repo", "view", "--json", "nameWithOwner,defaultBranchRef")
     name, branch = repo["nameWithOwner"], repo["defaultBranchRef"]["name"]
@@ -133,9 +162,12 @@ def begin(issue, worker, fresh=False):
     path = area / "run.json"
     with locked(area / "lock"):
         previous = None
+        need(not takeover or path.is_file(), "No active claim to take over; use begin")
         if path.exists():
             state = read(path)
             need(state["repo"] == name, "Existing run belongs to another repository")
+            if takeover:
+                return take_over(path, state, worker, expected)
             if fresh:
                 need(not state.get("worker") and state.get("released"), "Release the active attempt before --fresh")
                 previous = state
@@ -186,7 +218,10 @@ def main():
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
         start = cmd.add_parser("begin")
-        start.add_argument("--fresh", action="store_true")
+        mode = start.add_mutually_exclusive_group()
+        mode.add_argument("--fresh", action="store_true")
+        mode.add_argument("--takeover", action="store_true", help="transfer an existing active attempt")
+        start.add_argument("--from-worker", help="only transfer if the observed worker still owns the claim")
         for command in (start, cmd.add_parser("release")):
             command.add_argument("issue", type=int)
             command.add_argument("--worker", default=os.environ.get("CODEX_THREAD_ID"))
@@ -194,7 +229,7 @@ def main():
         if opt.cmd == "validate":
             result = config(Path(opt.file).read_text())
         elif opt.cmd == "begin":
-            result = begin(opt.issue, opt.worker, opt.fresh)
+            result = begin(opt.issue, opt.worker, opt.fresh, opt.takeover, opt.from_worker)
         else:
             area = storage() / str(opt.issue)
             with locked(area / "lock"):

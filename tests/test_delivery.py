@@ -198,3 +198,44 @@ class LateFixTest(unittest.TestCase):
                         else:
                             self.assertEqual(final["next"], "done")
                         self.assertEqual(runner.call_count, 2)
+
+class TakeoverTest(unittest.TestCase):
+    def test_transfer_and_resume_pinned_review(self):
+        from pack import save, read, storage
+        repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
+        with fixture(), patch("pack.gh", return_value=repo), patch("pack.claim"), patch("pack.require_ready"):
+            with self.assertRaisesRegex(ValueError, "No active claim"):
+                begin(4, "new", takeover=True)
+            first = begin(4, "old")
+            area = storage() / "4"
+            save(area / "review.json", dict(next="late_verify", head="candidate", pending={"item":"fix"}))
+            prior = (area / "review.json").read_bytes()
+            with self.assertRaisesRegex(ValueError, "no longer owns"):
+                begin(4, "new", takeover=True, expected="outdated")
+            with patch("pack.git", wraps=git) as commands:
+                new = begin(4, "new", takeover=True, expected="old")
+                self.assertFalse(any("fetch" in c.args for c in commands.call_args_list))
+            self.assertEqual(new["policy"], first["policy"])
+            self.assertEqual(new["revision"], first["revision"])
+            self.assertEqual(new["worktree"], first["worktree"])
+            self.assertEqual([(e["from"], e["to"]) for e in new["takeovers"]], [("old","new")])
+            self.assertEqual(begin(4, "new", takeover=True, expected="old"), new)
+            self.assertEqual(begin(4, "new"), new)
+            with self.assertRaisesRegex(ValueError, "no longer owns"):
+                begin(4, "third", takeover=True, expected="old")
+            with self.assertRaisesRegex(ValueError, "Already active"):
+                begin(4, "old")
+            for entry in ["review", "finish"]:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    subprocess.run([str(Path(first["pack"])/"scripts"/entry),"1","--issue","4"],
+                                   capture_output=True, check=True)
+            result = subprocess.run([str(ROOT/"scripts/workflow-config"),"release","4","--worker","old"],
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(read(area/"run.json"), new)
+            with patch("pack.ROOT", Path(new["pack"])):
+                self.assertEqual(ticket(4)[0], area)
+            self.assertEqual(prior, (area/"review.json").read_bytes())
+            save(area/"run.json", dict(new, released=True, worker=None))
+            with self.assertRaisesRegex(ValueError, "No active claim"):
+                begin(4, "third", takeover=True)
