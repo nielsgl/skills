@@ -45,7 +45,9 @@ def change(filename, content):
 
 class PinnedConfigTest(unittest.TestCase):
     def test_published_policy_and_resume(self):
-        with fixture(), patch("pack.gh", return_value=dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))):
+        with fixture(), patch("pack.gh", side_effect=lambda *args: dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
+                    if args[0] == "repo" else dict(state="open", labels=[dict(name="ready-for-agent")],
+                                                  issue_dependencies_summary=dict(blocked_by=0))):
             base = git("rev-parse", "HEAD")
             change(".agents/workflow.toml", BASIC.replace('["claude"]', '["codex"]'))
             state = begin(4)

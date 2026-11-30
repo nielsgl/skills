@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from pack import config
+from pack import config, require_ready
 
 BASIC = """
 [review]
@@ -24,3 +24,18 @@ class ConfigTest(unittest.TestCase):
                        BASIC.replace('["test"]', '[]'), BASIC.replace('"make test"', 'true')):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 config(change)
+
+    def test_without_ci(self):
+        self.assertEqual(config(BASIC.split("[ci]")[0])["ci"]["workflow"], "")
+        with self.assertRaisesRegex(ValueError, "verified landing"):
+            config('finish="land"\n' + BASIC)
+
+    def test_readiness(self):
+        c = config(BASIC)
+        issue = dict(state="open", labels=[dict(name="ready-for-agent"), dict(name="human-review")],
+                     issue_dependencies_summary=dict(blocked_by=0))
+        require_ready(issue, c)
+        for fields in (dict(state="closed"), dict(labels=[]), dict(issue_dependencies_summary={}),
+                       dict(labels=[dict(name="needs-operator")]), dict(issue_dependencies_summary=dict(blocked_by=1))):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                require_ready(dict(issue, **fields), c)

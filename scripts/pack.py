@@ -89,7 +89,7 @@ def config(source):
     need(providers and set(providers) <= {"claude", "codex"} and len(providers) == len(set(providers)),
          "Select one or both distinct review providers")
     need(r["required"] in providers and r["timeout"] > 0, "Select an enabled required reviewer and positive timeout")
-    need(c["finish"] in {"land", "pr"}, "Invalid finish")
+    need(c["finish"] == "pr", "This release delivers PRs. Use finish=pr until verified landing is available.")
 
     need(bool(c["ci"]["workflow"]) == bool(c["ci"]["required_checks"]),
          "Provide both the CI workflow and expected jobs, or leave both unset")
@@ -99,6 +99,15 @@ def config(source):
     for path in (c["project"]["rules"], r["extra_rules"]):
         need(not Path(path).is_absolute() and ".." not in Path(path).parts, "Rules must be repository-relative")
     return c
+
+
+def require_ready(issue, c):
+    need(issue.get("state") == "open" and "pull_request" not in issue, "Select an open GitHub issue")
+    labels = {label["name"] for label in issue["labels"]}
+    need(c["labels"]["operator"] not in labels, "Ticket needs an operator")
+    need(c["labels"]["ready"] in labels, "Ticket has no ready label")
+    count = (issue.get("issue_dependencies_summary") or {}).get("blocked_by")
+    need(type(count) is int and count == 0, "Ticket dependencies are unknown or still open")
 
 
 def begin(issue):
@@ -116,6 +125,7 @@ def begin(issue):
         c = config(git("show", f"{base}:{CONFIG}"))
         need(c["repo"].lower() in {"", name.lower()} and c["default_branch"] in {"", branch},
              "Project config disagrees with the GitHub repository or base")
+        require_ready(gh("api", f"repos/{name}/issues/{issue}"), c)
         rev = git("-C", str(ROOT), "rev-parse", "HEAD")
         pack = area / "pack"
         if not pack.exists():
