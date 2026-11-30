@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+dest=${1:-"$HOME/.agents/skills"}
+mkdir -p -- "$dest"
+for skill in setup-project-workflow implement-ticket; do
+    entry=$dest/$skill
+    if [ -L "$entry" ] && [ "$(readlink "$entry")" = "$root/skills/$skill" ]; then
+        continue
+    fi
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+        echo "Existing skill at $entry. Choose which installation to keep." >&2
+        exit 1
+    fi
+done
+for skill in setup-project-workflow implement-ticket; do
+    entry=$dest/$skill
+    if [ ! -L "$entry" ]; then
+        ln -s "$root/skills/$skill" "$entry"
+    fi
+    echo "$entry"
+done
