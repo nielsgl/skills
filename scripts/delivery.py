@@ -10,10 +10,10 @@ import tempfile
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 FINDING = {"type": "object", "additionalProperties": False,
-           "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence")},
+           "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence", "criterion_quote")},
            "required": ["location", "trigger", "consequence"]}
 FINDING["properties"]["required_outcome"] = {"type": "boolean"}
-FINDING["required"].append("required_outcome")
+FINDING["required"].extend(["required_outcome", "criterion_quote"])
 SCHEMA = {"type": "object", "additionalProperties": False,
           "properties": {"verdict": {"enum": ["approve", "changes_required"], "type": "string"},
                          "must_fix": {"type": "array", "items": FINDING},
@@ -32,7 +32,8 @@ def validate(report):
          "Invalid findings")
     for item in must:
         need(type(item) is dict and set(item) == set(FINDING["required"]) and
-             type(item["required_outcome"]) is bool and
+             type(item["required_outcome"]) is bool and type(item["criterion_quote"]) is str and
+             bool(item["criterion_quote"].strip()) == item["required_outcome"] and
              all(isinstance(item[k], str) and item[k].strip() for k in ("location", "trigger", "consequence")), "Incomplete material finding")
     need(report["verdict"] == ("changes_required" if must else "approve"), "Contradictory verdict")
     return report
@@ -122,7 +123,29 @@ def qualify(path, result, reviewed, change_size=None):
     return result
 
 
-def assess(ids, filename):
+def quotes_requirement(body, quote):
+    """Use acceptance/evidence sections when the project gives its issue that structure."""
+    if not isinstance(quote, str) or not quote.strip():
+        return False
+    sections = []
+    level = None
+    for line in body.splitlines():
+        heading = re.match(r"^(#{1,6})\s+(.+)", line)
+        if heading:
+            depth = len(heading[1])
+            if level is not None and depth <= level:
+                level = None
+            if re.search(r"\b(acceptance|evidence|definition of done|required outcomes?)\b", heading[2], re.I):
+                level = depth
+                sections.append([])
+                continue
+        if level is not None:
+            sections[-1].append(line)
+    candidates = ["\n".join(section) for section in sections] or [body]
+    return any(quote in candidate for candidate in candidates)
+
+
+def assess(ids, filename, state=None):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
@@ -134,8 +157,16 @@ def assess(ids, filename):
                  and all(isinstance(p, str) and p.strip() for p in record["paths"]),
                  "Name the broken rule and the coverage of each affected path")
         if record["action"] == "out_of_scope":
-            need(not ids[key].get("required_outcome", False) and record.get("exclusion"),
-                 "Required ticket outcomes cannot be excluded; name the excluding rule or ticket")
+            if ids[key].get("required_outcome"):
+                number = record.get("covering_issue")
+                quote = record.get("covering_criterion")
+                need(state and type(number) is int and number > 0 and number != state["issue"]
+                     and isinstance(quote, str) and quote.strip(), "Required ticket outcomes need a covering open issue and criterion")
+                other = gh("api", f"repos/{state['repo']}/issues/{number}")
+                need(other["state"] == "open" and "pull_request" not in other and quotes_requirement(other["body"], quote),
+                     "Covering criterion must quote the named open issue")
+            else:
+                need(record.get("exclusion"), "Name the excluding rule or ticket")
     return decisions
 
 
@@ -149,7 +180,7 @@ def review(area, s, c, pr, opt):
         return old
     if opt.decisions is None and old.get("head") == head and old.get("pending"):
         return old
-    decisions = assess(old.get("pending", {}), opt.decisions)
+    decisions = assess(old.get("pending", {}), opt.decisions, s)
     fixed = any(r["action"] == "fixed" for r in decisions.values())
     mechanism = getattr(opt, "mechanism", None)
     if mechanism:
@@ -166,7 +197,7 @@ def review(area, s, c, pr, opt):
         if fixed:
             need(getattr(opt, "checks", "").strip(), "Record affected checks run on the final head via --checks")
             need(git("merge-base", old["head"], head) == old["head"], "Reviewed history was rewritten")
-        history.append(dict(stage="disposition", head=head, decisions=decisions, checks=getattr(opt,"checks","")))
+        history.append(dict(stage="disposition", head=head, findings=old["pending"], decisions=decisions, checks=getattr(opt,"checks","")))
         if not fixed and head != old["head"]:
             late_change = True
             stage = "late"
@@ -214,6 +245,10 @@ def review(area, s, c, pr, opt):
             futures[name] = pool.submit(provider, name, prompt + (role if stage == "broad" else ""), c["review"]["timeout"], c["review"][name])
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
+        for finding in response.get("report", {}).get("must_fix", []):
+            if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
+                # Preserve the defect for triage without giving an unsupported quote extra authority.
+                finding["required_outcome"] = False
         response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
