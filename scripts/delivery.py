@@ -18,7 +18,9 @@ FIELDS["irrecoverable_data_loss"] = {"type":"boolean"}
 FINDING = {"type":"object","additionalProperties":False,"properties":FIELDS,"required":list(FIELDS)}
 SCHEMA = {"type":"object","additionalProperties":False,
           "properties":{"verdict":{"type":"string","enum":["approve","changes_required"]},
-                        "findings":{"type":"array","items":FINDING}}, "required":["verdict","findings"]}
+                        "findings":{"type":"array","items":FINDING},
+                        "verification_limits":{"type":"array","items":{"type":"string"}}},
+          "required":["verdict","findings","verification_limits"]}
 
 
 def legacy_approval(text):
@@ -29,6 +31,8 @@ def validate(report):
     need(type(report) is dict and set(report) == set(SCHEMA["required"]), "Malformed review report")
     findings = report["findings"]
     need(isinstance(findings, list), "Expected a findings list")
+    limits = report["verification_limits"]
+    need(isinstance(limits, list) and all(isinstance(v,str) and v.strip() for v in limits), "Invalid verification limits")
     kept = []
     counts = {"minor": 0, "noted": 0}
     for item in findings:
@@ -54,7 +58,7 @@ def validate(report):
                 continue
         kept.append(item)
     verdict = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
-    return dict(verdict=verdict, findings=kept,
+    return dict(verdict=verdict, findings=kept, verification_limits=limits,
                 dropped={level: max(0, count - 5) for level, count in counts.items()})
 
 

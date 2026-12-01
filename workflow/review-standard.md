@@ -11,3 +11,7 @@ For each finding report the location, exact trigger, normal or forced, observed 
 Set required_outcome only for an unmet criterion or required evidence listed in this ticket. Copy the exact clause into criterion_quote, otherwise leave it empty. Use approve when there are no blockers, even if minor or noted items remain.
 
 For a finding still present after a repair, set prior_id to its ID from the previous review. Leave prior_id empty for a new finding.
+
+For free-form input, use the ticket’s examples and everyday ways to make the same request. Treat unusual wording with a small effect as minor. An unsafe fallback can still block: if the ticket promises clarification, silently performing the wrong operation breaks that promise. Apply the same rules for regressions and data loss.
+
+Record checks you could not repeat in `verification_limits`. Use an empty list when there are none. Report missing required evidence as a finding only when the ticket actually lacks it.

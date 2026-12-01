@@ -3,8 +3,10 @@ import test_config
 from delivery import assess, legacy_approval, validate
 class ReviewTest(unittest.TestCase):
     def test_verdict(self):
-        valid = dict(verdict="approve", findings=[])
+        valid = dict(verdict="approve", verification_limits=["Browser unavailable"], findings=[])
         self.assertEqual(validate(valid)["verdict"], "approve")
+        self.assertEqual(validate(valid)["verification_limits"], ["Browser unavailable"])
+        self.assertEqual(validate(valid)["findings"], [])
         self.assertEqual(validate(dict(valid,verdict="changes_required"))["verdict"],"approve")
         for value in ("LGTM", dict(valid, findings=[{}])):
             with self.assertRaises(ValueError):
@@ -95,12 +97,12 @@ class LevelTest(unittest.TestCase):
         from test_delivery import FINDING
         findings = [dict(FINDING, level="minor", location=str(i)) for i in range(7)]
         findings += [dict(FINDING, level="blocker", trigger_type="forced", location=str(i)) for i in range(8)]
-        result = validate(dict(verdict="changes_required",findings=findings))
+        result = validate(dict(verdict="changes_required",verification_limits=[],findings=findings))
         self.assertEqual(result["verdict"], "approve")
         self.assertEqual(result["dropped"], {"minor":2,"noted":3})
         self.assertEqual([f["location"] for f in result["findings"]],list("01234")*2)
         self.assertTrue(all(f["original_level"]=="blocker" for f in result["findings"][5:]))
         loss = dict(FINDING,level="minor",trigger_type="forced",irrecoverable_data_loss=True)
-        result = validate(dict(verdict="approve",findings=[loss]))
+        result = validate(dict(verdict="approve",verification_limits=[],findings=[loss]))
         self.assertEqual(result["verdict"],"changes_required")
         self.assertEqual(result["findings"][0]["level"],"blocker")
