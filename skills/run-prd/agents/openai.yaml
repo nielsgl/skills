@@ -1,0 +1,6 @@
+interface:
+  display_name: "Run PRD"
+  short_description: "Coordinate ticket delivery and report PRD outcomes"
+  default_prompt: "Use $run-prd for parent issue #N."
+policy:
+  allow_implicit_invocation: false

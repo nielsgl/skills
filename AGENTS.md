@@ -24,4 +24,4 @@ The installer uses POSIX shell and system utilities. Prefer those for installer 
 
 For skill edits, run the skill-creator frontmatter validator on each changed skill and exercise the affected decision in a disposable project. For installer edits, run it twice with an empty temporary destination and once with a conflicting entry. Verify unrelated entries survive. Keep tests away from live tickets and remotes unless the user requests a real trial.
 
-Both skills require the host-specific frontmatter field `disable-model-invocation: true`. The skill-creator validator rejects that field. Validate its boolean value directly, then run the common frontmatter validator on a temporary copy with only that field removed. Preserve the field in the installed skills.
+The skills require the host-specific frontmatter field `disable-model-invocation: true`. The skill-creator validator rejects that field. Validate its boolean value directly, then run the common frontmatter validator on a temporary copy with only that field removed. Preserve the field in the installed skills.

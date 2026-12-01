@@ -20,8 +20,10 @@ Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fix
 
 Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
 
-Use `scripts/finish` for the configured finish. Automatic landing is opt-in. The pinned `scripts/land` also handles full land-mode tickets. Landing has been simulated against a disposable Git repository and mocked GitHub responses; live proof requires a trial in an adopting repository.
+Use `scripts/finish` for the configured finish. Automatic landing is opt-in. The pinned `scripts/land` also handles full land-mode tickets. Iris first exercised verified landing on PR #17. Use the local fixtures for changes to merge, reconciliation and cleanup behavior.
 
 Start a ticket in a host-created worktree when available. The pack resumes an existing ticket checkout or attaches the ticket branch to the host worktree. Starting in the primary checkout creates a separate worktree under `.ticket-worktrees/`. Run records stay under the Git common directory. A verified merge removes a clean pack-created checkout, including ignored files, and its merged branch. Use `landing.keep` to preserve a checkout containing specific ignored paths. The host manages its own worktrees. A released ticket reopened with `begin N --fresh` starts a new branch at the fetched default branch.
 
 To continue an abandoned active session on this checkout, ask the new thread to take over the issue. The installed `scripts/workflow-config begin N --takeover --worker NEW` transfers the existing attempt and records the previous worker, replacement and time. Use the returned pack path for later review and finish commands.
+
+Use `$run-prd #P` or `/run-prd P` in the adopting project to coordinate a parent issue's tickets. The runner persists launch reservations across restarts, orders overlapping behavior, and prints the parent’s maintained left-open list at closeout. Ticket resolution notes let closeout rebuild that list after concurrent updates. The pack creates no follow-up issues.

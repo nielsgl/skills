@@ -341,7 +341,10 @@ def ticket(issue):
 
 def main():
     entry, *args = sys.argv[1:]
-    if entry == "workflow-config":
+    if entry == "run-tickets":
+        from runner import main as coordinate
+        result = coordinate(args)
+    elif entry == "workflow-config":
         parser = argparse.ArgumentParser()
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
