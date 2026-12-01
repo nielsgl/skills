@@ -66,6 +66,7 @@ DEFAULTS = {
     "review": {"reviewers": [], "required": "", "timeout": 600, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},
     "ci": {"workflow": "", "required_checks": []},
+    "landing": {"base": "compare", "local_checks": [], "resolution_comment": False},
 }
 
 
@@ -92,7 +93,11 @@ def config(source):
     need(providers and set(providers) <= {"claude", "codex"} and len(providers) == len(set(providers)),
          "Select one or both distinct review providers")
     need(r["required"] in providers and r["timeout"] > 0, "Select an enabled required reviewer and positive timeout")
-    need(c["finish"] == "pr", "This release delivers PRs. Use finish=pr until verified landing is available.")
+    need(c["finish"] in {"pr", "land"}, "Choose finish=pr or land")
+    need(c["landing"]["base"] in {"compare", "protected"}, "Choose compare or protected base verification")
+    if c["finish"] == "land" and not c["ci"]["workflow"]:
+        need(c["landing"]["local_checks"] or any(c["checks"][k].strip() for k in ("fast","focused","native","app_smoke")),
+             "Landing requires CI or at least one configured local check")
 
     need(bool(c["ci"]["workflow"]) == bool(c["ci"]["required_checks"]),
          "Provide both the CI workflow and expected jobs, or leave both unset")

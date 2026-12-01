@@ -1,0 +1,157 @@
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from test_delivery import fixture, change
+from pack import config, git, save
+from test_config import BASIC
+from landing import land, approved
+
+
+class LandingTest(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.area = stack.enter_context(fixture())
+        self.base = git("rev-parse","HEAD")
+        git("switch","-qc","ticket")
+        self.head = change("product","candidate")
+        self.tree = git("rev-parse","HEAD^{tree}")
+        self.s = dict(repo="a/b", branch="trunk", issue=4, revision="pack", policy=self.base)
+        self.c = config('finish="land"\n' + BASIC.split("[ci]")[0])
+        self.c["landing"]["local_checks"] = ["test \"$(cat product)\" = candidate"]
+        self.pr = dict(number=9,url="pr",state="OPEN",isDraft=False,isCrossRepository=False,baseRefName="trunk",
+                       headRefOid=self.head, closingIssuesReferences=[dict(number=4,url="https://github.com/a/b/issues/4")])
+        self.issue = dict(state="open", labels=[], issue_dependencies_summary={"blocked_by":0})
+        self.proof = dict(self.s, pr=9, head=self.head, reviewed_head=self.base, checked_head=self.head,
+                          next="done", change_size="1 file changed")
+        save(self.area/"review.json", self.proof)
+        self.tips = [self.base,self.base]
+        self.merge_calls = 0
+        self.interrupt = False
+        self.bad_tree = False
+        self.opt = SimpleNamespace(pr=9,partial=False,approval_ref=None)
+        for module in ("delivery","landing"):
+            stack.enter_context(patch(module+".gh", side_effect=self.api))
+        stack.enter_context(patch("landing.run", side_effect=self.command))
+
+    def api(self,*args):
+        path = args[-1]
+        if args[:2] == ("pr","view"):
+            return dict(self.pr)
+        if path == "repos/a/b":
+            return {"default_branch":"trunk"}
+        if path.endswith("/issues/4"):
+            return self.issue
+        if path.endswith("/branches/trunk"):
+            return {"commit":{"sha":self.tips.pop(0)}}
+        if "/git/commits/" in path:
+            sha = path.split("/")[-1]
+            return dict(tree=dict(sha=git("rev-parse",sha+"^{tree}")),parents=[dict(sha=git("rev-parse",sha+"^"))])
+        if "/reviews?" in path:
+            return [[]]
+        self.fail(args)
+
+    def command(self,*args):
+        if args[:3] == ("gh","pr","merge"):
+            self.assertEqual(args[-2:], ("--match-head-commit",self.head))
+            self.merge_calls += 1
+            tree = git("rev-parse", self.base+"^{tree}") if self.bad_tree else self.tree
+            sha = git("commit-tree",tree,"-p",self.base,"-m","squash")
+            self.pr.update(state="MERGED",mergeCommit=dict(oid=sha))
+            if self.interrupt:
+                raise OSError("network interrupted after merge")
+        elif args[:3] == ("gh","issue","close"):
+            self.issue["state"] = "closed"
+        else:
+            self.fail(args)
+
+    def invoke(self):
+        return land(self.area,self.s,self.c,self.opt)
+
+    def test_local_checks_and_interrupted_merge(self):
+        self.interrupt = True
+        with self.assertRaises(OSError):
+            self.invoke()
+        result = self.invoke()
+        self.assertEqual(result["outcome"], "merged")
+        self.assertEqual(result["tree"], self.tree)
+        self.assertTrue(result["checks"]["local"])
+        self.assertEqual(self.issue["state"],"closed")
+        self.assertEqual(self.invoke(),result)
+        self.assertEqual(self.merge_calls,1)
+
+    def test_stale_review(self):
+        save(self.area/"review.json",dict(self.proof, checked_head=self.base))
+        with self.assertRaisesRegex(ValueError,"qualifying review"):
+            self.invoke()
+        self.assertEqual(self.merge_calls,0)
+
+    def test_no_checks(self):
+        self.c["checks"]["fast"] = ""
+        self.c["landing"]["local_checks"] = []
+        with self.assertRaisesRegex(ValueError,"No local checks"):
+            self.invoke()
+
+    def test_failed_checks(self):
+        self.c["landing"]["local_checks"] = ["exit 2"]
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.invoke()
+        self.assertEqual(self.merge_calls,0)
+
+    def test_moved_base(self):
+        self.tips[1] = self.head
+        with self.assertRaisesRegex(ValueError,"Base moved"):
+            self.invoke()
+        self.assertEqual(self.merge_calls,0)
+
+    def test_post_merge_race(self):
+        self.bad_tree = True
+        with self.assertRaisesRegex(ValueError,"untested combination"):
+            self.invoke()
+        self.assertEqual(self.merge_calls,1)
+        self.assertEqual(self.issue["state"],"open")
+
+    def test_waits_for_human(self):
+        self.issue["labels"] = [dict(name="human-review")]
+        self.assertEqual(self.invoke()["outcome"],"waiting_for_human")
+        self.assertEqual(self.merge_calls,0)
+
+    def test_unknown_blockers(self):
+        self.issue.pop("issue_dependencies_summary")
+        with self.assertRaisesRegex(ValueError,"blockers"):
+            self.invoke()
+
+    def test_owner_approval_sources(self):
+        self.c["owners"] = ["Owner"]
+        review = dict(state="APPROVED",commit_id=self.head,user=dict(login="Owner"))
+        for records, ok in [([review], True), ([dict(review,commit_id=self.base)],False),
+                            ([review,dict(review,state="DISMISSED")],False)]:
+            with patch("landing.gh",return_value=[records]):
+                self.assertEqual(approved(self.s,self.c,self.pr,None),ok)
+        with patch("landing.gh",return_value=[[]]), patch("landing.Path.home",return_value=self.area):
+            verifier = self.area/".config/ticket-workflow/verify-chat-approval"
+            verifier.parent.mkdir(parents=True)
+            verifier.write_text("#!/bin/sh\n")
+            verifier.chmod(0o700)
+            import json
+            reply = dict(ref="reply",repo="a/b",pr=9,head=self.head,login="owner",approved=True)
+            for msg,ok in [(reply,True),(dict(reply,head=self.base),False),(dict(reply,ref="other"),False)]:
+                with patch("landing.run",return_value=json.dumps(msg)):
+                    self.assertEqual(approved(self.s,self.c,self.pr,"reply"),ok)
+
+    def test_strict_server_policy(self):
+        from landing import check_policy
+        self.c["landing"]["base"] = "protected"
+        for strict in (True, False):
+            protection = dict(enforce_admins=dict(enabled=True),
+                              required_status_checks=dict(strict=strict,contexts=["test"]))
+            with patch("landing.gh",side_effect=[dict(default_branch="trunk"),protection]):
+                if strict:
+                    check_policy(self.s,self.c)
+                else:
+                    with self.assertRaisesRegex(ValueError,"strict checks"):
+                        check_policy(self.s,self.c)

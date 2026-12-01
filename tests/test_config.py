@@ -27,8 +27,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_without_ci(self):
         self.assertEqual(config(BASIC.split("[ci]")[0])["ci"]["workflow"], "")
-        with self.assertRaisesRegex(ValueError, "verified landing"):
-            config('finish="land"\n' + BASIC)
+        self.assertEqual(config('finish="land"\n' + BASIC)["finish"], "land")
 
     def test_readiness(self):
         c = config(BASIC)

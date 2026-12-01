@@ -22,7 +22,7 @@ Run the pack’s `scripts/workflow-config planning-rules` in the project. Read t
 
 Read the project's tracker, triage guide, agent instructions, tests, CI and existing delivery procedure. Reuse Matt's planning setup. If the tracker is not GitHub Issues, explain the unsupported delivery route and leave it intact.
 
-Write `.agents/workflow.toml` using [the config reference](references/config.md). Discover commands, branch names and labels. Ask together for unresolved reviewer/data-sharing permissions and publishing authority. Default to a ready PR. Preserve project requirements in existing docs and link them via project.rules or review.extra_rules. Preserve dependency rules. Explain missing CI or required tools honestly.
+Write `.agents/workflow.toml` using [the config reference](references/config.md). Discover commands, branch names and labels. Ask together for unresolved reviewer/data-sharing permissions and publishing authority. Default to a ready PR. For authorized landing inspect protection and tracker closeout rules, record the base mode and checks, and walk through a human acceptance case. Preserve project requirements in existing docs and link them via project.rules or review.extra_rules. Preserve dependency rules. Explain missing CI or required tools honestly.
 
 Use [the delivery guide](references/delivery.md) to identify project decisions, and [the ticket guide](references/tickets.md) for planning guidance missing from this repository. Link the published config, ticket guide and implement-ticket entry point from the agent instructions. Remove conflicting routing as part of the same setup edit. Keep the shared procedure in the pack.
 

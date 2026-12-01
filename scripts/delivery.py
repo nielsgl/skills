@@ -230,6 +230,7 @@ def dispatch(entry, args):
     parser = argparse.ArgumentParser(prog=entry)
     parser.add_argument("pr", type=int)
     parser.add_argument("--issue", required=True, type=int)
+    parser.add_argument("--approval-ref", help="trusted host reference to the owner reply approving this candidate")
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
     parser.add_argument("--mechanism", help="new mechanism introduced after the repair check")
@@ -238,11 +239,19 @@ def dispatch(entry, args):
     shared = storage() / str(opt.issue)
     with locked(shared / "lock"):
         area, state, c = ticket(opt.issue)
-        pr = pr_info(state, opt.pr, opt.partial)
+        need(Path(git("rev-parse", "--show-toplevel")).resolve() == Path(state["worktree"]).resolve(),
+             "Use the dedicated ticket worktree returned by begin")
         if entry == "review":
-            return review(area, state, c, pr, opt)
-        from finish import finish
-        result = finish(area, state, c, pr, opt)
+            return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
+        if entry == "land" or c["finish"] == "land" and not opt.partial:
+            from landing import land
+            need(c["finish"] == "land" and not opt.partial, "Landing requires finish=land and a complete ticket")
+            result = land(area, state, c, opt)
+            if result["outcome"] != "merged":
+                return result
+        else:
+            from finish import finish
+            result = finish(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
         state.update(worker=None, released=True)
         save(shared / "run.json", state)
         return result

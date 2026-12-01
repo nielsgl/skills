@@ -2,7 +2,7 @@
 from pack import gh, need, read
 
 
-def ci_status(s, c, pr):
+def ci_status(s, c, pr, base=None):
     repo = s["repo"]
     workflow = c["ci"]["workflow"]
     runs = gh("api", "--method", "GET", f"repos/{repo}/actions/workflows/{workflow}/runs",
@@ -13,6 +13,10 @@ def ci_status(s, c, pr):
     latest = max(matched, key=lambda r: (r["run_number"], r["run_attempt"]))
     need(latest["status"] == "completed" and latest["conclusion"] == "success",
          f"CI {latest['status']}/{latest['conclusion']}: {latest['html_url']}")
+    if base is not None:
+        need(any(p["number"] == pr["number"] and p["base"].get("sha") == base
+                 and p.get("head", {}).get("sha") == pr["headRefOid"] for p in latest["pull_requests"]),
+             "CI run does not identify this base and candidate; integrate the current base and rerun CI")
     pages = gh("api", "--paginate", "--slurp",
                f"repos/{repo}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")
     jobs = [job for page in pages for job in page["jobs"]]
@@ -23,11 +27,16 @@ def ci_status(s, c, pr):
     return latest["html_url"]
 
 
-def finish(area, state, c, pr, opt):
+def qualifying_review(area, state, pr):
     result = read(area / "review.json")
     need(result["pr"] == pr["number"] and result["repo"] == state["repo"] and result["head"] == pr["headRefOid"]
          and result["revision"] == state["revision"] and result["policy"] == state["policy"]
-         and result["next"] == "done", "Current PR head lacks a completed qualifying review")
+         and result.get("checked_head") == pr["headRefOid"] and result["next"] == "done", "Current PR head lacks a completed qualifying review")
+    return result
+
+
+def finish(area, state, c, pr, opt):
+    result = qualifying_review(area, state, pr)
     checks = ci_status(state, c, pr) if c["ci"]["workflow"] else "unconfigured"
     issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
     need(issue["state"] == "open", "Ticket no longer open")

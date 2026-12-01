@@ -29,3 +29,20 @@ required_checks = ["tests"]   # exact job display names, including matrix suffix
 Optional `repo` and `default_branch` assertions must match GitHub. Under `[labels]`, ready, human and operator default to ready-for-agent, human-review and needs-operator. Under `[project]`, rules names the project-only procedure. An empty owner list gives nobody GitHub human-approval authority. The ready-PR stage performs no merge.
 
 Set optional model and effort independently under `[review.codex]` and `[review.claude]`, e.g. `effort = "high"`. Use model identifiers and effort levels supported by the selected local CLI. Unset values inherit that CLI's defaults. Each report records the requested settings.
+
+## Automatic landing
+
+Set `finish = "land"` only when the owner authorizes merging and closing full tickets. Record the base policy and tracker closeout requirements:
+
+```toml
+[landing]
+base = "compare"
+resolution_comment = true
+# local_checks = ["make check", "make integration-test"]
+```
+
+Use `protected` for a verified strict required-check configuration enforced for administrators. The helper verifies classic branch protection through the API. Use `compare` for other repositories, including repositories with rulesets the helper cannot inspect. Both routes require the current base in the candidate and verify the resulting squash commit. Repository protections still apply to the merge. A base change in the final request window can produce a merged, untested combination; inspect the reported commit before closeout.
+
+With CI, configure the workflow and required jobs that exercise the PR checkout. Landing requires the successful run to identify the expected PR head and base. With no CI, record complete, non-interactive check commands that can run in a clean ticket worktree. The helper runs local_checks if specified, otherwise every configured focused, fast, native and smoke command. Setup commands alone cannot qualify a merge. Use resolution_comment when the tracker requires a resolution note.
+
+For human-review issues, configure owners as authenticated account logins. A current approving review from an owner qualifies its exact head. To support chat, the operator can install an executable at `~/.config/ticket-workflow/verify-chat-approval`. It receives repository, numeric PR, full SHA and opaque message reference as four arguments. The verifier must read trusted host records, match the owner's identity, and verify that the original reply explicitly approved the displayed PR and revision. On success it prints JSON with approved=true, login, repo, integer pr, head and ref. Pass the reference via `--approval-ref`. Without a trusted verifier use the GitHub route. Pasted replies and agent assertions do not establish ownership.
