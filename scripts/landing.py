@@ -79,34 +79,40 @@ def observed_checks(s, c, pr, base):
     return {"local": commands}
 
 
-def resolution_note(s, pr, proof, merged_sha):
-    marker = f"<!-- ticket-workflow {pr['number']} {proof['head']} -->"
+def resolution_note(s, pr, result, merged_sha):
+    marker = f"<!-- ticket-workflow {pr['number']} {result['head']} -->"
     endpoint = f"repos/{s['repo']}/issues/{s['issue']}/comments"
     login = gh("api", "user")["login"]
     pages = gh("api", "--paginate", "--slurp", endpoint + "?per_page=100")
     if not any(marker in c["body"] and c["user"]["login"] == login for page in pages for c in page):
-        body = f"Completed by {pr['url']} ({merged_sha}). Checked head: {proof['head']}. Checks: {proof['checks']}.\n\n{marker}"
+        detail = (f"Checked head: {result['head']}. Checks: {result['checks']}."
+                  if result["outcome"] == "merged" else result["reason"])
+        body = f"Completed by {pr['url']} ({merged_sha}). {detail}\n\n{marker}"
         gh("api", "--method", "POST", endpoint, "-f", f"body={body}")
 
 
-def closeout(s, pr, proof):
-    need(proof and proof["repo"] == s["repo"] and proof["issue"] == s["issue"]
-         and proof["pr"] == pr["number"] and proof["head"] == pr["headRefOid"], "Merged PR lacks matching landing proof")
+def closeout(s, pr, proof, resolution_comment=False):
     links = pr["closingIssuesReferences"]
     need(pr["baseRefName"] == s["branch"] and len(links) == 1 and links[0]["number"] == s["issue"]
          and links[0]["url"].lower().endswith(f"/{s['repo']}/issues/{s['issue']}".lower()),
          "Merged PR no longer identifies this ticket and base; inspect before closeout")
     sha = pr["mergeCommit"]["oid"]
-    commit = gh("api", f"repos/{s['repo']}/git/commits/{sha}")
-    need(commit["tree"]["sha"] == proof["tree"] and [p["sha"] for p in commit["parents"]] == [proof["base"]],
-         f"PR merged at {sha} with an untested combination; inspect the landed tree before closeout")
-    if proof["resolution_comment"]:
-        resolution_note(s, pr, proof, sha)
+    result = dict(outcome="merged_unverified", merged=sha, url=pr["url"], pr=pr["number"], head=pr["headRefOid"],
+                  reason="No matching landing record for the merged candidate; checks on the landed tree are unverified.")
+    if proof and all(proof[k] == v for k, v in
+                     dict(repo=s["repo"], issue=s["issue"], pr=pr["number"], head=pr["headRefOid"]).items()):
+        commit = gh("api", f"repos/{s['repo']}/git/commits/{sha}")
+        if commit["tree"]["sha"] == proof["tree"] and [p["sha"] for p in commit["parents"]] == [proof["base"]]:
+            result = dict(outcome="merged", merged=sha, url=pr["url"], **proof)
+        else:
+            result["reason"] = "The merged tree or parent differs from the checked combination."
+    if resolution_comment:
+        resolution_note(s, pr, result, sha)
     issue = issue_data(s)
     if issue["state"] != "closed":
         run("gh", "issue", "close", str(s["issue"]), "--repo", s["repo"])
         need(issue_data(s)["state"] == "closed", "Issue closeout not yet confirmed")
-    return dict(outcome="merged", merged=sha, url=pr["url"], **proof)
+    return result
 
 
 def view(s, number):
@@ -118,7 +124,7 @@ def land(area, s, c, opt):
     record = area / f"land-{opt.pr}.json"
     current = view(s, opt.pr)
     if current["state"] == "MERGED":
-        return closeout(s, current, read(record) if record.exists() else None)
+        return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"])
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
     head = pr["headRefOid"]
@@ -143,4 +149,4 @@ def land(area, s, c, opt):
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)
     need(current["state"] == "MERGED", "Merge not confirmed; rerun landing to reconcile")
-    return closeout(s, current, proof)
+    return closeout(s, current, proof, c["landing"]["resolution_comment"])

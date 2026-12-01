@@ -169,25 +169,56 @@ def planning_rules():
     return matches
 
 
-def ticket_worktree(area, issue, prefix, base):
-    path = area / "checkout"
-    branch = f"{prefix}{issue}"
+def worktrees():
+    records = git("worktree", "list", "--porcelain", "-z").strip("\0").split("\0\0")
+    return [dict(field.split(" ", 1) if " " in field else (field, "")
+                 for field in record.split("\0")) for record in records]
+
+
+def ticket_worktree(issue, branch, base, fresh, prefix):
     git("check-ref-format", "--branch", branch)
-    if path.exists():
-        need(Path(git("-C", str(path), "rev-parse", "--show-toplevel")).resolve() == path.resolve()
-             and git("-C", str(path), "branch", "--show-current") == branch,
-             "Existing ticket checkout has a different identity")
-    else:
-        existing = git("branch", "--list", branch)
+    entries = worktrees()
+    main = Path(entries[0]["worktree"]).resolve()
+    here = Path(git("rev-parse", "--show-toplevel")).resolve()
+    for entry in entries:
+        if entry.get("branch") == f"refs/heads/{branch}":
+            path = Path(entry["worktree"]).resolve()
+            need(path.is_dir() and path != main and ".git" not in path.parts,
+                 "Ticket branch is unavailable for isolated work")
+            return str(path), False
+    existing = bool(git("branch", "--list", branch))
+    if not existing and not fresh and git("ls-remote", "--heads", "origin", f"refs/heads/{branch}"):
+        git("fetch", "--quiet", "origin", f"refs/heads/{branch}")
+        base = git("rev-parse", "FETCH_HEAD")
+    folder = main / ".ticket-worktrees"
+    current_branch = git("branch", "--show-current")
+    if (here != main and here.parent != folder and ".git" not in here.parts
+            and not current_branch.startswith(prefix) and not fresh):
+        need(not git("status", "--porcelain", "--untracked-files=all"),
+             "Host worktree contains edits; preserve them before switching branches")
+        if not current_branch:
+            need(git("for-each-ref", "--contains=HEAD", "--format=%(refname)", "refs/heads", "refs/remotes"),
+                 "Preserve the host checkout's detached commits before switching branches")
         if existing:
-            git("worktree", "add", str(path), branch)
+            git("switch", branch)
         else:
-            remote = git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
-            if remote:
-                git("fetch", "--quiet", "origin", f"refs/heads/{branch}")
-                base = git("rev-parse", "FETCH_HEAD")
-            git("worktree", "add", "-b", branch, str(path), base)
-    return str(path)
+            git("switch", "-c", branch, base)
+        return str(here), False
+    need(not folder.is_symlink() and not git("-C", str(main), "ls-files", "--", folder.name),
+         "Worktree directory overlaps existing project files")
+    exclude = storage().parent / "info/exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    pattern = "/.ticket-worktrees/"
+    if not exclude.exists() or pattern not in exclude.read_text().splitlines():
+        with exclude.open("a") as out:
+            out.write("\n" + pattern + "\n")
+    folder.mkdir(exist_ok=True)
+    path = Path(tempfile.mkdtemp(prefix=f"issue-{issue}-", dir=folder))
+    if existing:
+        git("worktree", "add", str(path), branch)
+    else:
+        git("worktree", "add", "-b", branch, str(path), base)
+    return str(path), True
 
 
 def begin(issue, worker, fresh=False, takeover=False, expected=None):
@@ -212,6 +243,8 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
             else:
                 need(state.get("worker") in (None, worker),
                      f"Already active in {state.get('worktree')} (worker {state.get('worker')})")
+                if state.get("terminal"):
+                    return state
                 resumed = dict(state, worker=worker, released=False)
                 if resumed != state:
                     save(path, resumed)
@@ -233,8 +266,10 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
             if rules:
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
+        ticket_branch = f"{c['branch_prefix']}{issue}" + (f"-{attempt.name}" if previous else "")
+        checkout, managed = ticket_worktree(issue, ticket_branch, base, bool(previous), c["branch_prefix"])
+        state.update(worker=worker, released=False, worktree=checkout, ticket_branch=ticket_branch, managed=managed)
         claim(name, issue, issue_data)
-        state.update(worker=worker, released=False, worktree=ticket_worktree(area, issue, c["branch_prefix"], base))
         if previous:
             save(Path(previous["pack"]).parent / "archived-run.json", previous)
         save(path, state)

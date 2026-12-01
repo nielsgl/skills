@@ -52,6 +52,7 @@ class PinnedConfigTest(unittest.TestCase):
             change(".agents/workflow.toml", BASIC.replace('["claude"]', '["codex"]'))
             checkout_head = git("rev-parse", "HEAD")
             state = begin(4, "session")
+            self.assertNotIn(".git", Path(state["worktree"]).parts)
             self.assertNotEqual(Path(state["worktree"]), Path.cwd())
             self.assertEqual(git("-C",state["worktree"],"rev-parse","HEAD"), base)
             self.assertEqual(git("rev-parse","HEAD"), checkout_head)
@@ -67,7 +68,12 @@ class PinnedConfigTest(unittest.TestCase):
                 begin(4, "session", fresh=True)
             from pack import save, read, storage
             save(storage()/"4/run.json", dict(state, worker=None, released=True))
+            git("-C", state["worktree"], "commit", "--allow-empty", "-qm", "old candidate")
+            old = git("-C", state["worktree"], "rev-parse", "HEAD")
             fresh = begin(4, "other", fresh=True)
+            self.assertNotEqual(fresh["worktree"], state["worktree"])
+            self.assertEqual(git("-C", fresh["worktree"], "rev-parse", "HEAD"), base)
+            self.assertEqual(git("rev-parse", state["ticket_branch"]), old)
             self.assertNotEqual(fresh["pack"], state["pack"])
             self.assertEqual(read(Path(state["pack"]).parent/"archived-run.json")["revision"], state["revision"])
 
@@ -253,3 +259,44 @@ class TakeoverTest(unittest.TestCase):
             save(area/"run.json", dict(new, released=True, worker=None))
             with self.assertRaisesRegex(ValueError, "No active claim"):
                 begin(4, "third", takeover=True)
+
+class WorktreeTest(unittest.TestCase):
+    def test_host_checkout_and_existing_ticket_branch(self):
+        from pack import ticket_worktree
+        with fixture() as area:
+            main = Path.cwd()
+            host = area.resolve() / "host"
+            git("worktree", "add", "--detach", str(host), "trunk")
+            os.chdir(host)
+            args = (4, "agent/issue-4", "trunk", False, "agent/issue-")
+            self.assertEqual(ticket_worktree(*args), (str(host), False))
+            Path("uncommitted").write_text("keep")
+            os.chdir(main)
+            self.assertEqual(ticket_worktree(*args), (str(host), False))
+            self.assertEqual((host/"uncommitted").read_text(), "keep")
+
+    def test_cleanup_protects_files_and_unpushed_commits(self):
+        from pack import ticket_worktree
+        from delivery import cleanup
+        with fixture():
+            path, owned = ticket_worktree(4, "agent/issue-4", "trunk", False, "agent/issue-")
+            state = dict(worktree=path, ticket_branch="agent/issue-4", branch="trunk", managed=owned)
+            head = git("rev-parse", "HEAD")
+            untracked = Path(path) / "scratch"
+            untracked.touch()
+            self.assertIn("retained", cleanup(state, head))
+            untracked.unlink()
+            git("-C", path, "commit", "--allow-empty", "-qm", "local only")
+            self.assertIn("retained", cleanup(state, head))
+            self.assertTrue(Path(path).exists())
+            self.assertIn("Removed", cleanup(state, git("-C", path, "rev-parse", "HEAD")))
+            self.assertFalse(Path(path).exists())
+            self.assertFalse(git("branch", "--list", "agent/issue-4"))
+
+    def test_worktree_failure_precedes_assignment(self):
+        repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
+        with fixture(), patch("pack.gh", return_value=repo), patch("pack.require_ready"), patch("pack.claim") as claim:
+            with patch("pack.ticket_worktree", side_effect=ValueError("checkout unavailable")):
+                with self.assertRaisesRegex(ValueError, "checkout unavailable"):
+                    begin(4, "worker")
+            claim.assert_not_called()

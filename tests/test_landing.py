@@ -110,10 +110,18 @@ class LandingTest(unittest.TestCase):
 
     def test_post_merge_race(self):
         self.bad_tree = True
-        with self.assertRaisesRegex(ValueError,"untested combination"):
-            self.invoke()
+        self.assertEqual(self.invoke()["outcome"], "merged_unverified")
         self.assertEqual(self.merge_calls,1)
-        self.assertEqual(self.issue["state"],"open")
+        self.assertEqual(self.issue["state"],"closed")
+
+    def test_external_merge_closes_without_claiming_checks(self):
+        self.pr.update(state="MERGED", mergeCommit=dict(oid=self.head))
+        result = self.invoke()
+        self.assertEqual(result["outcome"], "merged_unverified")
+        self.assertNotIn("checked_head", result)
+        self.assertEqual(self.issue["state"], "closed")
+        self.assertEqual(self.invoke(), result)
+        self.assertEqual(self.merge_calls, 0)
 
     def test_waits_for_human(self):
         self.issue["labels"] = [dict(name="human-review")]
@@ -191,3 +199,18 @@ class LandingTest(unittest.TestCase):
             self.assertEqual(self.invoke(),result)
         self.assertEqual(len(comments),1)
         self.assertIn(result["merged"],comments[0]["body"])
+
+    def test_external_merge_releases_run_for_both_finish_modes(self):
+        from delivery import dispatch
+        from pack import storage, read
+        self.pr.update(state="MERGED", mergeCommit=dict(oid=self.head))
+        shared = storage()/"4"
+        for mode in ("pr", "land"):
+            self.c["finish"] = mode
+            state = dict(self.s, worker="worker", worktree=str(Path.cwd()), released=False)
+            with self.subTest(mode=mode), patch("delivery.ticket", return_value=(self.area,state,self.c)):
+                result = dispatch("finish", ["9", "--issue", "4"])
+                self.assertEqual(result["outcome"], "merged_unverified")
+                self.assertTrue(read(shared/"run.json")["released"])
+                self.assertIsNone(read(shared/"run.json")["worker"])
+                self.assertEqual(dispatch("finish", ["9", "--issue", "4"]), result)

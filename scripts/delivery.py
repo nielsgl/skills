@@ -1,12 +1,13 @@
 """Ticket review, repair scope and handoff commands."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import os
 import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
-from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket
+from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 FINDING = {"type": "object", "additionalProperties": False,
            "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence")},
@@ -229,6 +230,28 @@ def review(area, s, c, pr, opt):
     return result
 
 
+def cleanup(state, head):
+    if not state.get("managed"):
+        return "Checkout retained for its host"
+    path = Path(state["worktree"]).resolve()
+    entries = worktrees()
+    main = Path(entries[0]["worktree"]).resolve()
+    branch = state["ticket_branch"]
+    ref = f"refs/heads/{branch}"
+    if path.parent != main / ".ticket-worktrees" or branch == state["branch"]:
+        return "Checkout retained: ownership could not be verified"
+    if not any(Path(e["worktree"]).resolve() == path and e.get("branch") == ref for e in entries):
+        return "Checkout retained: branch or registration changed"
+    if git("-C", str(path), "rev-parse", "HEAD") != head or git("-C", str(path), "status", "--porcelain", "--untracked-files=all", "--ignored"):
+        return "Checkout retained: local files or commits differ from the merged candidate"
+    os.chdir(main)
+    git("worktree", "remove", str(path))
+    if any(e.get("branch") == ref for e in worktrees()):
+        return "Removed checkout; retained branch in another worktree"
+    git("update-ref", "-d", ref, head)
+    return "Removed clean pack-created checkout and merged local branch"
+
+
 def dispatch(entry, args):
     parser = argparse.ArgumentParser(prog=entry)
     parser.add_argument("pr", type=int)
@@ -242,6 +265,9 @@ def dispatch(entry, args):
     shared = storage() / str(opt.issue)
     with locked(shared / "lock"):
         area, state, c = ticket(opt.issue)
+        if entry != "review" and state.get("terminal"):
+            need(opt.pr == state["terminal"]["pr"], "Terminal record belongs to a different PR")
+            return state["terminal"]
         need(Path(git("rev-parse", "--show-toplevel")).resolve() == Path(state["worktree"]).resolve(),
              "Use the dedicated ticket worktree returned by begin")
         if entry == "review":
@@ -250,11 +276,24 @@ def dispatch(entry, args):
             from landing import land
             need(c["finish"] == "land" and not opt.partial, "Landing requires finish=land and a complete ticket")
             result = land(area, state, c, opt)
-            if result["outcome"] != "merged":
+            if result["outcome"] not in {"merged", "merged_unverified"}:
                 return result
         else:
             from finish import finish
-            result = finish(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
+            from landing import view, closeout
+            current = view(state, opt.pr) if not opt.partial else None
+            if current and current["state"] == "MERGED":
+                result = closeout(state, current, None, c["landing"]["resolution_comment"])
+            else:
+                result = finish(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
         state.update(worker=None, released=True)
+        if result["outcome"] in {"merged", "merged_unverified"}:
+            state["terminal"] = result
         save(shared / "run.json", state)
+        if result["outcome"] == "merged":
+            try:
+                result["cleanup"] = cleanup(state, result["head"])
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                result["cleanup"] = f"Cleanup incomplete: {exc}"
+            save(shared / "run.json", state)
         return result
