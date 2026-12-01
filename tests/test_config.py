@@ -29,6 +29,13 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config(BASIC.split("[ci]")[0])["ci"]["workflow"], "")
         self.assertEqual(config('finish="land"\n' + BASIC)["finish"], "land")
 
+    def test_single_test_template_cannot_qualify_a_merge(self):
+        focused = 'finish="land"\n' + BASIC.split("[ci]")[0].replace('fast = "make test"', 'focused = "make test-one"')
+        with self.assertRaisesRegex(ValueError, "at least one configured local check"):
+            config(focused)
+        checks = config(focused + '[landing]\nlocal_checks = ["make test-one CASE=reload"]')
+        self.assertEqual(checks["landing"]["local_checks"], ["make test-one CASE=reload"])
+
     def test_readiness(self):
         c = config(BASIC)
         issue = dict(state="open", labels=[dict(name="ready-for-agent"), dict(name="human-review")],

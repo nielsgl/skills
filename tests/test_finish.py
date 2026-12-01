@@ -11,6 +11,7 @@ class CiTest(unittest.TestCase):
         for runs, jobs, ok in [([run], [job], True), ([], [job], False),
                                ([dict(run, head_sha="other")], [job], False),
                                ([run, dict(run, run_number=10, conclusion="failure")], [job], False),
+                               ([run, dict(run, run_number=10, pull_requests=[])], [job], False),
                                ([run], [], False), ([run], [dict(job, conclusion="skipped")], False)]:
             with self.subTest(runs=runs, jobs=jobs), patch("finish.gh", side_effect=[dict(workflow_runs=runs), [dict(jobs=jobs)]]):
                 args = (dict(repo="a/b", branch="trunk"), dict(ci=dict(workflow="ci.yml", required_checks=["test"])),

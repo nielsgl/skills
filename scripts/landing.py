@@ -67,7 +67,7 @@ def observed_checks(s, c, pr, base):
     if c["ci"]["workflow"]:
         return {"ci": ci_status(s, c, pr, base)}
     commands = c["landing"]["local_checks"] or [
-        c["checks"][name] for name in ("focused", "fast", "native", "app_smoke") if c["checks"][name].strip()
+        c["checks"][name] for name in ("fast", "native", "app_smoke") if c["checks"][name].strip()
     ]
     need(commands, "No local checks configured; cannot land")
     for command in dict.fromkeys(commands):

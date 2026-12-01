@@ -96,7 +96,7 @@ def config(source):
     need(c["finish"] in {"pr", "land"}, "Choose finish=pr or land")
     need(c["landing"]["base"] in {"compare", "protected"}, "Choose compare or protected base verification")
     if c["finish"] == "land" and not c["ci"]["workflow"]:
-        need(c["landing"]["local_checks"] or any(c["checks"][k].strip() for k in ("fast","focused","native","app_smoke")),
+        need(c["landing"]["local_checks"] or any(c["checks"][k].strip() for k in ("fast","native","app_smoke")),
              "Landing requires CI or at least one configured local check")
 
     need(bool(c["ci"]["workflow"]) == bool(c["ci"]["required_checks"]),

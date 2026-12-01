@@ -8,9 +8,10 @@ def ci_status(s, c, pr, base=None):
     runs = gh("api", "--method", "GET", f"repos/{repo}/actions/workflows/{workflow}/runs",
               "-f", "event=pull_request", "-f", f"head_sha={pr['headRefOid']}", "-f", "per_page=100")
     matched = [r for r in runs["workflow_runs"] if r["head_sha"] == pr["headRefOid"] and
-               any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"] for p in r["pull_requests"])]
+               (not r["pull_requests"] or any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"] for p in r["pull_requests"]))]
     need(matched, "No matching pull-request CI run yet")
     latest = max(matched, key=lambda r: (r["run_number"], r["run_attempt"]))
+    need(latest["pull_requests"], "Latest CI run has no PR association; cannot verify the candidate")
     need(latest["status"] == "completed" and latest["conclusion"] == "success",
          f"CI {latest['status']}/{latest['conclusion']}: {latest['html_url']}")
     if base is not None:
