@@ -49,7 +49,9 @@ def main():
                  and listed_checkout(event.get("cwd"), repos))
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         pass
-    entry = dict(time=datetime.now(timezone.utc).isoformat(), session=event.get("session_id"),
+    tool_input = event.get("tool_input")
+    command = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
+    entry = dict(command=str(command)[:300], time=datetime.now(timezone.utc).isoformat(), session=event.get("session_id"),
                  cwd=event.get("cwd"), tool=event.get("tool_name"), decision="allow" if allow else "abstain")
     try:
         folder = home/"log"

@@ -35,11 +35,13 @@ class OptionalHookTest(unittest.TestCase):
             fake.mkdir()
             (fake/".git").write_text(f"gitdir: {primary}/.git\n")
             for cwd,allow in [(primary,True),(linked,True),(foreign,False),(area,False),(fake,False),(None,False)]:
-                event = dict(hook_event_name="PermissionRequest",cwd=str(cwd) if cwd else None)
+                event = dict(tool_input={"command":"git status"},hook_event_name="PermissionRequest",cwd=str(cwd) if cwd else None)
                 out = subprocess.run([sys.executable,hook], env=env,input=json.dumps(event),capture_output=True,text=True,check=True)
                 if allow:
                     self.assertEqual(json.loads(out.stdout)["hookSpecificOutput"]["decision"]["behavior"], "allow")
                 else:
                     self.assertEqual(out.stdout,"")
-            decisions = [json.loads(l)["decision"] for l in (home/"log/ticket-workflow-permissions.jsonl").read_text().splitlines()]
+            rows = [json.loads(l) for l in (home/"log/ticket-workflow-permissions.jsonl").read_text().splitlines()]
+            self.assertTrue(all(r["command"] == "git status" for r in rows))
+            decisions = [r["decision"] for r in rows]
             self.assertEqual(decisions, ["allow","allow","abstain","abstain","abstain","abstain"])
