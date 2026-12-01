@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Owner-run installer. Preserve other Codex hooks and leave trust to the owner."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repos", nargs="+", help="complete list of allowed primary Git checkout paths")
+    opt = parser.parse_args()
+    roots = []
+    for arg in opt.repos:
+        root = Path(arg).expanduser().resolve(strict=True)
+        listing = subprocess.check_output(["git","-C",str(root),"worktree","list","--porcelain","-z"])
+        first = listing.split(b"\0", 1)[0].decode()
+        if first != f"worktree {root}" or subprocess.check_output(
+                ["git","-C",str(root),"rev-parse","--is-inside-work-tree"]).strip() != b"true":
+            parser.error(f"Expected a primary checkout: {root}")
+        roots.append(str(root))
+    home = Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")
+    path = home/"hooks.json"
+    data = json.loads(path.read_text()) if path.exists() else {}
+    groups = data.setdefault("hooks", {}).setdefault("PermissionRequest", [])
+    source = (Path(__file__).resolve().parents[1]/"hooks/ticket-permission.py").read_bytes()
+    installed = home/"hooks"/("ticket-permission-" + hashlib.sha256(source).hexdigest() + ".py")
+    installed.parent.mkdir(exist_ok=True,parents=True)
+    command = shlex.join([sys.executable,"-I",str(installed)])
+    entry = dict(matcher="*", hooks=[dict(type="command", command=command, timeout=15)])
+    # Replace only the exact entry created by a previous version of this installer.
+    for previous in installed.parent.glob("ticket-permission-*.py"):
+        old = dict(matcher="*", hooks=[dict(type="command",command=shlex.join([sys.executable,"-I",str(previous)]),timeout=15)])
+        if old in groups:
+            groups.remove(old)
+    groups.append(entry)
+    write(installed, source)
+    write(home/"ticket-workflow-repos.json", (json.dumps(sorted(set(roots)),indent=2)+"\n").encode())
+    write(path, (json.dumps(data,indent=2)+"\n").encode())
+    print(f"Registered {installed}. Review and trust this command yourself in Codex.")
+
+
+if __name__ == "__main__":
+    main()

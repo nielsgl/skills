@@ -26,4 +26,16 @@ Start a ticket in a host-created worktree when available. The pack resumes an ex
 
 To continue an abandoned active session on this checkout, ask the new thread to take over the issue. The installed `scripts/workflow-config begin N --takeover --worker NEW` transfers the existing attempt and records the previous worker, replacement and time. Use the returned pack path for later review and finish commands.
 
-Use `$run-prd #P` or `/run-prd P` in the adopting project to coordinate a parent issue's tickets. The runner persists launch reservations across restarts, orders overlapping behavior, and prints the parent’s maintained left-open list at closeout. Ticket resolution notes let closeout rebuild that list after concurrent updates. The pack creates no follow-up issues.
+Use `$run-prd #P` or `/run-prd P` in the adopting project to coordinate a parent issue's tickets. The runner persists launch reservations across restarts, uses GitHub blockers and optional owner-supplied ordering, and prints the parent’s maintained left-open list at closeout. Ticket resolution notes let closeout rebuild that list after concurrent updates. The pack creates no follow-up issues.
+
+### Optional Codex permission hook
+
+The standard installer only links skills. To enable automatic permission decisions, the owner runs the following separate command with the **complete list of trusted primary checkouts**:
+
+```sh
+~/code/skills/scripts/install-permission-hook ~/code/iris
+```
+
+Review the registered command in Codex's `/hooks` interface and trust it yourself. The installer copies a content-addressed hook into the user Codex directory, updates `ticket-workflow-repos.json`, and preserves other entries in `hooks.json`. To stop using it, remove its PermissionRequest entry. An empty repo list in the JSON file makes it abstain everywhere. Rerun the separate installer and review the command again when upgrading.
+
+The hook allows permission requests originating in an explicitly listed repository’s primary or registered linked checkout, across tools and commands. The list identifies trusted working directories; an approved command can act outside them. Decisions are recorded in `log/ticket-workflow-permissions.jsonl` under the user Codex directory. Other directories get no hook output. Matching Codex hooks run concurrently: any deny wins, otherwise an allow approves, and all abstaining leaves the normal prompt. [Codex hooks](https://developers.openai.com/codex/hooks)
