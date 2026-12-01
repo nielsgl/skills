@@ -1,6 +1,7 @@
 """Plan and reconcile one PRD. Host workers receive durable launch reservations."""
 import argparse
 import json
+import os
 from pathlib import Path
 import uuid
 
@@ -72,7 +73,9 @@ def reconcile(state, repo, labels, issues, statuses, records):
             if outcome in {"merged", "merged_unverified"}:
                 merged.add(k)
             continue
-        if worker and not worker.get("thread"):
+        if worker.get("failed"):
+            outcomes[k] = dict(outcome="failed", reason="worker failed after retry", thread=worker["thread"])
+        elif worker and not worker.get("thread"):
             recover.append(dict(issue=int(k), token=worker["token"]))
             occupied.add(k)
         elif worker and host in {None, "running"}:
@@ -88,33 +91,41 @@ def reconcile(state, repo, labels, issues, statuses, records):
             if owner and owner not in {worker["thread"], worker["token"]}:
                 outcomes[k] = dict(outcome="unknown", reason="claim belongs to a different worker")
                 continue
-            worker.update(previous=worker["thread"], from_worker=owner, thread=None,
+            worker.update(previous=worker["thread"], previous_worktree=worker.pop("worktree", None) or (rec or {}).get("worktree"), from_worker=owner, thread=None,
                           attempt=2, token=uuid.uuid4().hex)
-            starts.append(dict(issue=int(k), **worker))
+            starts.append(dict(issue=int(k), title=issue["title"], **worker))
             occupied.add(k)
         elif worker:
+            if host == "failed":
+                worker["failed"] = True
             outcomes[k] = dict(outcome={"waiting":"blocked", "failed":"failed"}.get(host, "unknown"),
                                reason=f"worker {host}; no verified finish", thread=worker["thread"])
         elif issue["state"] != "open":
             outcomes[k] = dict(outcome="unknown", reason="closed without verified finish")
     for k in state["workers"].keys() - issues.keys():
         outcomes[k] = dict(outcome="unknown", reason="ticket missing from tracker inventory")
+    if sum(bool(w.get("failed")) for w in state["workers"].values()) >= 2:
+        state["halted"] = True
+    dependency_waits = {}
     for k in sorted(issues, key=int):
         if k in outcomes or k in occupied:
             continue
         issue = issues[k]
         tags = {x["name"] for x in issue["labels"]}
         count = (issue.get("issue_dependencies_summary") or {}).get("blocked_by")
-        if k not in state["before"] or type(count) is not int:
-            outcomes[k] = dict(outcome="unknown", reason="missing order assessment or dependency data")
+        if type(count) is not int:
+            outcomes[k] = dict(outcome="unknown", reason="missing dependency data")
             continue
-        predecessors = set(state["before"][k]) - merged
+        predecessors = set(state["before"].get(k, [])) - merged
         reason = None
-        if labels["operator"] in tags or labels["ready"] not in tags:
+        if state.get("halted"):
+            reason = "batch halted after two tickets failed"
+        elif labels["operator"] in tags or labels["ready"] not in tags:
             reason = "operator prerequisite or missing ready label"
         elif issue["assignees"] or (records.get(k) or {}).get("worker"):
             reason = "already assigned or claimed"
         elif count or predecessors:
+            dependency_waits[k] = (count, predecessors)
             reasons = ([f"{count} open dependencies"] if count else [])
             if predecessors:
                 reasons.append("awaiting " + ", ".join("#" + n for n in sorted(predecessors, key=int)))
@@ -126,38 +137,77 @@ def reconcile(state, repo, labels, issues, statuses, records):
             continue
         worker = dict(token=uuid.uuid4().hex, thread=None, attempt=1)
         state["workers"][k] = worker
-        starts.append(dict(issue=int(k), **worker))
+        starts.append(dict(issue=int(k), title=issue["title"], **worker))
         occupied.add(k)
-    return dict(start=starts, recover=recover, occupied=sorted(occupied), tickets=outcomes, done=not occupied)
+    # Keep a schedule for dependents of open handoffs, even when no worker occupies a slot.
+    handoffs = {k for k, row in outcomes.items() if row["outcome"] in {"ready_pr", "waiting_for_human"}}
+    waiting = False
+    if handoffs and not occupied and not state.get("halted") and (state["max"] is None or len(state["workers"]) < state["max"]):
+        for k, (count, predecessors) in dependency_waits.items():
+            if handoffs.intersection(predecessors):
+                waiting = True
+                break
+            if count:
+                pages = gh("api", "--paginate", "--slurp", f"repos/{repo}/issues/{k}/dependencies/blocked_by?per_page=100")
+                if any(str(dep["number"]) in handoffs and dep["state"] == "open" and
+                       dep.get("html_url") == issues[str(dep["number"])]["html_url"] for page in pages for dep in page):
+                    waiting = True
+                    break
+    return dict(start=starts, recover=recover, occupied=sorted(occupied), tickets=outcomes, done=not occupied and not waiting)
 
 
-def archive_candidates(outcomes, workers, statuses, records):
-    candidates = []
-    for k, result in outcomes.items():
-        worker = workers.get(k, {})
-        if (result["outcome"] != "merged" or worker.get("archive_result")
-                or statuses.get(worker.get("thread")) != "finished"):
-            continue
-        rec = records[k]
-        path = Path(rec["worktree"])
-        if rec.get("managed") or not path.is_dir():
-            continue
-        registered = worktrees()
-        if path.resolve() not in {Path(e["worktree"]).resolve() for e in registered[1:]}:
-            continue
-        branch = git("-C", str(path), "branch", "--show-current")
-        if (branch in {"", rec["ticket_branch"]} and git("-C", str(path), "rev-parse", "HEAD") == rec["terminal"]["head"]
-                and not git("-C", str(path), "status", "--porcelain", "--untracked-files=all", "--ignored")):
-            candidates.append(dict(issue=int(k), thread=worker["thread"], path=str(path)))
-    return candidates
+def codex_turn(thread, latest=False):
+    if not thread:
+        return None
+    try:
+        session_id = str(uuid.UUID(thread))
+    except ValueError:
+        return None
+    sessions = Path(os.environ.get("CODEX_HOME", Path.home()/".codex")) / "sessions"
+    for log in sessions.glob(f"*/*/*/rollout-*-{session_id}.jsonl"):
+        result = None
+        with log.open("rb") as stream:
+            try:
+                meta = json.loads(stream.readline())["payload"]
+            except (KeyError, ValueError):
+                return None
+            for line in stream:
+                if b'"turn_context"' not in line[:160]:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("type") == "turn_context":
+                    turn = record["payload"]
+                    full = turn.get("sandbox_policy", {}).get("type") == "danger-full-access"
+                    result = dict(origin=meta.get("cwd"), access="full" if full and turn.get("approval_policy") == "never" else "restricted")
+                    if not latest:
+                        break
+        return result
+    return None
+
+
+def require_coordinator():
+    primary = Path(worktrees()[0]["worktree"]).resolve()
+    need(Path(git("rev-parse","--show-toplevel")).resolve() == primary,
+         f"Start the Codex coordinator in the project's primary checkout: {primary}")
+    turn = codex_turn(os.environ.get("CODEX_THREAD_ID"), latest=True)
+    need(turn and turn.get("origin") and Path(turn["origin"]).resolve() == primary,
+         f"Launch the coordinator chat in the primary checkout {primary}")
+    need(turn["access"] == "full",
+         "Start the Codex coordinator with Full access; its current turn must confirm that mode")
 
 
 def main(args):
     p = argparse.ArgumentParser(prog="run-tickets")
-    p.add_argument("command", choices=["inspect", "next", "started", "threads", "archived", "closeout"])
+    p.add_argument("command", choices=["inspect", "preflight", "next", "started", "threads", "watch", "closeout"])
     p.add_argument("parent", type=int)
     p.add_argument("--new", action="store_true", help="begin another batch after closeout")
-    p.add_argument("--archive-result", choices=["archived", "retained"])
+    p.add_argument("--host", choices=["codex","claude"], default="codex" if os.environ.get("CODEX_THREAD_ID") else "claude")
+    p.add_argument("--schedule-id")
+    p.add_argument("--pass-result", choices=["ok","failed","removed"])
+    p.add_argument("--worktree", help="worker checkout reported by the host")
     p.add_argument("--order", help="JSON lists in landing order, e.g. [[4,5]]")
     p.add_argument("--parallel", type=int, default=2)
     p.add_argument("--max-tickets", type=int)
@@ -166,26 +216,41 @@ def main(args):
     p.add_argument("--thread")
     p.add_argument("--statuses", default="{}", help="JSON object of thread IDs to host states")
     opt = p.parse_args(args)
+    if opt.host == "codex" and opt.command in {"preflight", "next"}:
+        require_coordinator()
+    if opt.command == "preflight":
+        return {"host": opt.host, "ready": True}
     area = storage() / "prd" / str(opt.parent)
     path = area/"run.json"
     with locked(area/"lock"):
         state = read(path) if path.exists() else {}
         if opt.command == "threads":
             return state.get("workers", {})
-        if opt.command == "archived":
-            worker = state["workers"][str(opt.issue)]
-            need(opt.archive_result and opt.thread and worker["thread"] == opt.thread and
-                 any(entry["issue"] == opt.issue for entry in state.get("archive", [])), "No matching archive request")
-            worker["archive_result"] = opt.archive_result
-            save(path, state)
-            return worker
+        if opt.command == "watch":
+            watch_path = area/"watch.json"
+            watch = read(watch_path) if watch_path.exists() else dict(failures=0, schedule=None)
+            if opt.schedule_id:
+                watch["schedule"] = opt.schedule_id
+            if opt.pass_result == "removed":
+                watch.update(schedule=None, failures=0)
+            elif opt.pass_result == "failed":
+                watch["failures"] += 1
+            elif opt.pass_result == "ok":
+                watch["failures"] = 0
+            save(watch_path, watch)
+            return watch
         if opt.command == "started":
             worker = state["workers"][str(opt.issue)]
             need(opt.thread and worker["token"] == opt.token and worker["thread"] in (None, opt.thread),
                  "Launch reservation does not match")
             worker["thread"] = opt.thread
+            if opt.worktree:
+                worker["worktree"] = opt.worktree
             save(path, state)
             return worker
+        watch_path = area/"watch.json"
+        if opt.command == "next" and watch_path.exists():
+            need(read(watch_path)["failures"] < 3, "Coordinator paused after three failed passes; resume explicitly")
         repo, labels, issues = inventory(opt.parent)
         if opt.command == "inspect":
             return list(issues.values())
@@ -206,6 +271,14 @@ def main(args):
                         unverified.append((k, int(url.rsplit("/", 1)[1])))
                 elif state["latest"].get(k, {}).get("pr"):
                     state["latest"][k] = dict(outcome="unknown", reason="previously reported PR no longer verifies")
+            for k, row in state["latest"].items():
+                worker = state["workers"].get(k, {})
+                rec = records.get(k, {})
+                row.update(thread=worker.get("thread") or rec.get("worker"),
+                           worktree=rec.get("worktree") or worker.get("worktree"))
+                if worker.get("previous"):
+                    row["previous_thread"] = worker["previous"]
+                    row["previous_worktree"] = worker.get("previous_worktree")
             left = reconcile_parent(repo, opt.parent, issues, unverified)
             state["closed_out"] = True
             save(path, state)
@@ -215,17 +288,35 @@ def main(args):
             save(area / f"previous-{uuid.uuid4().hex}.json", state)
             state = {}
         if not state:
-            need(opt.order is not None and opt.parallel > 0 and (opt.max_tickets is None or opt.max_tickets > 0),
-                 "Inspect the tickets first; supply --order, a positive parallel count and ticket limit")
-            state = dict(before=order(json.loads(opt.order), issues), repo=repo, parallel=opt.parallel,
+            need(opt.parallel > 0 and (opt.max_tickets is None or opt.max_tickets > 0),
+                 "Supply a positive parallel count and ticket limit")
+            state = dict(repo=repo, parallel=opt.parallel,
                          max=opt.max_tickets, workers={})
+        if opt.order is not None or not state.get("explicit_order_policy"):
+            state["before"] = order(json.loads(opt.order or "[]"), issues)
+            state["explicit_order_policy"] = True
         need(state["repo"] == repo, "Run belongs to another repository")
         statuses = json.loads(opt.statuses)
         need(isinstance(statuses, dict) and all(s in {"running","waiting","finished","failed"} for s in statuses.values()),
              "Unknown host status")
         result = reconcile(state, repo, labels, issues, statuses, records)
-        result["archive"] = archive_candidates(result["tickets"], state["workers"], statuses, records)
-        state["archive"] = result["archive"]
+        events = []
+        prior = state.get("latest", {})
+        for k, row in result["tickets"].items():
+            if k in state["workers"] and row != prior.get(k):
+                events.append(f"#{k}: {row['outcome']} ({row.get('pr') or row.get('reason')})")
+        for k, worker in state["workers"].items():
+            tid = worker.get("thread")
+            if opt.host == "codex" and tid and worker.get("checked_access") != tid:
+                turn = codex_turn(tid)
+                if turn:
+                    worker["checked_access"] = tid
+                    if turn["access"] == "restricted":
+                        events.append(f"#{k}: worker {tid} started restricted")
+        if state.get("halted") and not state.get("reported_halt"):
+            events.append("Two tickets failed after retry; this batch starts no new tickets")
+            state["reported_halt"] = True
+        result["events"] = events
         state["done"] = result["done"]
         state["latest"] = result["tickets"]
         save(path, state)
