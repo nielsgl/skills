@@ -4,10 +4,10 @@ description: Deliver a ready GitHub issue using the published project configurat
 disable-model-invocation: true
 ---
 
-First, set `SKILL_DIR` to this invocation's installed skill directory, preserving the host's discovery path before symlink resolution. The default directory is `~/.agents/skills/implement-ticket` for Codex or `~/.claude/skills/implement-ticket` for Claude Code. For a custom installation use its selected entry. Run this check before reading or changing the project. On failure, return the install message and stop.
+Set `SKILL_DIR` to the skill directory reported by the host for this invocation. Run this check before reading or changing the project. On failure, return the install message and stop.
 
 ```sh
-if [ -L "$SKILL_DIR" ] && skill=$(CDPATH= cd -P -- "$SKILL_DIR" && pwd -P); then
+if skill=$(CDPATH= cd -P -- "$SKILL_DIR" && pwd -P); then
     pack=${skill%/skills/implement-ticket}
     if [ "$pack" != "$skill" ] && [ -x "$pack/scripts/workflow-config" ]; then
         printf '%s\n' "$pack"
