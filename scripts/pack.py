@@ -152,6 +152,39 @@ def take_over(path, state, worker, expected):
     return transferred
 
 
+def planning_rules():
+    """Surface likely approval gates for setup to reconcile in context."""
+    matches = []
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        path = Path(name)
+        if path.is_file():
+            for n, line in enumerate(path.read_text().splitlines(), 1):
+                if re.search(r"plan", line, re.I) and re.search(r"approv|confirm|sign.off", line, re.I):
+                    matches.append(dict(file=name, line=n, text=line))
+    return matches
+
+
+def ticket_worktree(area, issue, prefix, base):
+    path = area / "checkout"
+    branch = f"{prefix}{issue}"
+    git("check-ref-format", "--branch", branch)
+    if path.exists():
+        need(Path(git("-C", str(path), "rev-parse", "--show-toplevel")).resolve() == path.resolve()
+             and git("-C", str(path), "branch", "--show-current") == branch,
+             "Existing ticket checkout has a different identity")
+    else:
+        existing = git("branch", "--list", branch)
+        if existing:
+            git("worktree", "add", str(path), branch)
+        else:
+            remote = git("ls-remote", "--heads", "origin", f"refs/heads/{branch}")
+            if remote:
+                git("fetch", "--quiet", "origin", f"refs/heads/{branch}")
+                base = git("rev-parse", "FETCH_HEAD")
+            git("worktree", "add", "-b", branch, str(path), base)
+    return str(path)
+
+
 def begin(issue, worker, fresh=False, takeover=False, expected=None):
     need(not (fresh and takeover), "Choose either --fresh or --takeover")
     need(expected is None or takeover, "--from-worker requires --takeover")
@@ -196,7 +229,7 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
         claim(name, issue, issue_data)
-        state.update(worker=worker, released=False, worktree=git("rev-parse", "--show-toplevel"))
+        state.update(worker=worker, released=False, worktree=ticket_worktree(area, issue, c["branch_prefix"], base))
         if previous:
             save(Path(previous["pack"]).parent / "archived-run.json", previous)
         save(path, state)
@@ -217,6 +250,7 @@ def main():
         parser = argparse.ArgumentParser()
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
+        cmd.add_parser("planning-rules")
         start = cmd.add_parser("begin")
         mode = start.add_mutually_exclusive_group()
         mode.add_argument("--fresh", action="store_true")
@@ -226,7 +260,9 @@ def main():
             command.add_argument("issue", type=int)
             command.add_argument("--worker", default=os.environ.get("CODEX_THREAD_ID"))
         opt = parser.parse_args(args)
-        if opt.cmd == "validate":
+        if opt.cmd == "planning-rules":
+            result = planning_rules()
+        elif opt.cmd == "validate":
             result = config(Path(opt.file).read_text())
         elif opt.cmd == "begin":
             result = begin(opt.issue, opt.worker, opt.fresh, opt.takeover, opt.from_worker)

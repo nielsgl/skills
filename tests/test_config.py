@@ -55,3 +55,11 @@ class ClaimTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already assigned"):
                 claim("a/b", 3, dict(assignees=[theirs]))
             self.assertEqual(api.call_count, 1)
+
+class SetupTest(unittest.TestCase):
+    def test_scopes_blanket_plan_confirmation(self):
+        from pack import planning_rules
+        from test_delivery import fixture
+        with fixture():
+            Path("AGENTS.md").write_text("Confirm the plan with the owner before implementation.\n")
+            self.assertEqual(planning_rules()[0]["line"], 1)

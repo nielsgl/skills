@@ -24,4 +24,4 @@ When the owner requests a transfer or the coordinator has observed the old threa
 
 A successful finish releases the local worker. If deliberately ending an unfinished attempt, the owning session can run `workflow-config release N --worker ID`. Use `begin N --fresh --worker ID` only for an explicitly new or reopened attempt after release. Prior results stay archived. GitHub assignments identify the responsible account; independent clones using the same account do not share the local worker claim.
 
-Read workflow/workflow.md from the returned pack directory. Execute its commands from the project checkout using that pinned pack's scripts. Read the config and linked project rules with git show at the returned policy commit. Follow the project's publishing authority and the user's current instructions.
+Read workflow/workflow.md from the returned pack directory. Change to the returned dedicated worktree. Execute its commands there using that pinned pack's scripts. Read the config and linked project rules with git show at the returned policy commit. Follow the project's publishing authority and the user's current instructions.

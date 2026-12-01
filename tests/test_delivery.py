@@ -50,7 +50,12 @@ class PinnedConfigTest(unittest.TestCase):
                                                   issue_dependencies_summary=dict(blocked_by=0))):
             base = git("rev-parse", "HEAD")
             change(".agents/workflow.toml", BASIC.replace('["claude"]', '["codex"]'))
+            checkout_head = git("rev-parse", "HEAD")
             state = begin(4, "session")
+            self.assertNotEqual(Path(state["worktree"]), Path.cwd())
+            self.assertEqual(git("-C",state["worktree"],"rev-parse","HEAD"), base)
+            self.assertEqual(git("rev-parse","HEAD"), checkout_head)
+            self.assertEqual(git("branch","--show-current"), "trunk")
             self.assertEqual(state["policy"], base)
             self.assertEqual(begin(4, "session"), state)
             with patch("pack.ROOT", Path(state["pack"])):

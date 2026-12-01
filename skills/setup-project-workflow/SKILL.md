@@ -18,6 +18,8 @@ echo 'Install with `<pack>/scripts/install`.' >&2
 exit 1
 ```
 
+Run the pack’s `scripts/workflow-config planning-rules` in the project. Read the matches and linked instructions in context. If project policy requires confirmation before an explicitly invoked ready ticket starts, ask the owner to limit that rule to unscoped work and unresolved product decisions. Reconcile both the planning and delivery instructions during setup.
+
 Read the project's tracker, triage guide, agent instructions, tests, CI and existing delivery procedure. Reuse Matt's planning setup. If the tracker is not GitHub Issues, explain the unsupported delivery route and leave it intact.
 
 Write `.agents/workflow.toml` using [the config reference](references/config.md). Discover commands, branch names and labels. Ask together for unresolved reviewer/data-sharing permissions and publishing authority. Default to a ready PR. Preserve project requirements in existing docs and link them via project.rules or review.extra_rules. Preserve dependency rules. Explain missing CI or required tools honestly.
