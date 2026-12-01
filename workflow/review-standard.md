@@ -12,6 +12,6 @@ Set required_outcome only for an unmet criterion or required evidence listed in 
 
 For a finding still present after a repair, set prior_id to its ID from the previous review. Leave prior_id empty for a new finding.
 
-For free-form input, use the ticket’s examples and everyday ways to make the same request. Treat unusual wording with a small effect as minor. An unsafe fallback can still block: if the ticket promises clarification, silently performing the wrong operation breaks that promise. Apply the same rules for regressions and data loss.
+For free-form input, use the ticket’s examples and everyday ways to make the same request. Treat unusual wording with a small effect as minor. An unsafe fallback can still block: if the ticket promises clarification, silently performing the wrong operation breaks that promise. Regressions and data loss in normal use still block. A forced trigger still blocks when it loses user data the user cannot recreate.
 
 Record checks you could not repeat in `verification_limits`. Use an empty list when there are none. Report missing required evidence as a finding only when the ticket actually lacks it.
