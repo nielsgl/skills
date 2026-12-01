@@ -79,13 +79,13 @@ def observed_checks(s, c, pr, base):
     return {"local": commands}
 
 
-def resolution_note(s, pr, proof):
+def resolution_note(s, pr, proof, merged_sha):
     marker = f"<!-- ticket-workflow {pr['number']} {proof['head']} -->"
     endpoint = f"repos/{s['repo']}/issues/{s['issue']}/comments"
     login = gh("api", "user")["login"]
     pages = gh("api", "--paginate", "--slurp", endpoint + "?per_page=100")
     if not any(marker in c["body"] and c["user"]["login"] == login for page in pages for c in page):
-        body = f"Resolution prepared in {pr['url']} at {proof['head']}. Checks: {proof['checks']}.\n\n{marker}"
+        body = f"Completed by {pr['url']} ({merged_sha}). Checked head: {proof['head']}. Checks: {proof['checks']}.\n\n{marker}"
         gh("api", "--method", "POST", endpoint, "-f", f"body={body}")
 
 
@@ -100,11 +100,13 @@ def closeout(s, pr, proof):
     commit = gh("api", f"repos/{s['repo']}/git/commits/{sha}")
     need(commit["tree"]["sha"] == proof["tree"] and [p["sha"] for p in commit["parents"]] == [proof["base"]],
          f"PR merged at {sha} with an untested combination; inspect the landed tree before closeout")
+    if proof["resolution_comment"]:
+        resolution_note(s, pr, proof, sha)
     issue = issue_data(s)
     if issue["state"] != "closed":
         run("gh", "issue", "close", str(s["issue"]), "--repo", s["repo"])
         need(issue_data(s)["state"] == "closed", "Issue closeout not yet confirmed")
-    return dict(outcome="merged", merged=sha, **proof)
+    return dict(outcome="merged", merged=sha, url=pr["url"], **proof)
 
 
 def view(s, number):
@@ -130,13 +132,12 @@ def land(area, s, c, opt):
          "Base moved; integrate the current default branch, push and qualify the updated candidate")
     checks = observed_checks(s, c, pr, base)
     proof = dict(repo=s["repo"], issue=s["issue"], pr=opt.pr, head=head, tree=git("rev-parse", head+"^{tree}"),
-                 base=base, checks=checks, reviewed_head=review["reviewed_head"],
+                 base=base, checks=checks, resolution_comment=c["landing"]["resolution_comment"],
+                 reviewed_head=review["reviewed_head"],
                  checked_head=review["checked_head"], change_size=review["change_size"])
     need(pr_info(s, opt.pr, False)["headRefOid"] == head, "PR changed during checks")
     if not permission(s, c, pr, opt.approval_ref):
         return waiting
-    if c["landing"]["resolution_comment"]:
-        resolution_note(s, pr, proof)
     need(tip(s) == base, "Base moved during checks; integrate, push and retry")
     save(record, proof)
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)

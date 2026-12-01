@@ -171,3 +171,23 @@ class LandingTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "this base"):
                         self.invoke()
                     self.assertEqual(self.merge_calls, 0)
+
+    def test_tracker_resolution_after_merge_only_once(self):
+        comments = []
+        self.c["landing"]["resolution_comment"] = True
+
+        def api_with_comments(*args):
+            if args[-1] == "user":
+                return dict(login="worker")
+            if args[-1].endswith("comments?per_page=100"):
+                return [comments]
+            if "POST" in args:
+                comments.append(dict(user=dict(login="worker"),body=args[-1].removeprefix("body=")))
+                return comments[-1]
+            return self.api(*args)
+
+        with patch("landing.gh",side_effect=api_with_comments):
+            result = self.invoke()
+            self.assertEqual(self.invoke(),result)
+        self.assertEqual(len(comments),1)
+        self.assertIn(result["merged"],comments[0]["body"])
