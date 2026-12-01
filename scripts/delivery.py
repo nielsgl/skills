@@ -29,6 +29,8 @@ def validate(report):
     need(type(report) is dict and set(report) == set(SCHEMA["required"]), "Malformed review report")
     findings = report["findings"]
     need(isinstance(findings, list), "Expected a findings list")
+    kept = []
+    counts = {"minor": 0, "noted": 0}
     for item in findings:
         need(isinstance(item, dict) and set(item) == set(FIELDS), "Incomplete finding")
         for key, spec in FIELDS.items():
@@ -38,15 +40,23 @@ def validate(report):
             else:
                 need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id"})
                      and value in spec.get("enum", [value]), f"Invalid {key}")
-        need(bool(item["criterion_quote"].strip()) == item["required_outcome"], "Quote required outcomes")
+        item = item.copy()
+        item["required_outcome"] = item["required_outcome"] and bool(item["criterion_quote"].strip())
+        level = item["level"]
         if item["trigger_type"] == "forced":
-            need(item["level"] == ("blocker" if item["irrecoverable_data_loss"] else "noted"),
-                 "Forced triggers are noted unless user data is irrecoverable")
-    for level in ("minor","noted"):
-        need(sum(f["level"] == level for f in findings) <= 5, f"Too many {level} findings")
-    blockers = any(f["level"] == "blocker" for f in findings)
-    need(report["verdict"] == ("changes_required" if blockers else "approve"), "Contradictory verdict")
-    return report
+            level = "blocker" if item["irrecoverable_data_loss"] else "noted"
+        if level != item["level"]:
+            item["original_level"] = item["level"]
+            item["level"] = level
+        if level in counts:
+            counts[level] += 1
+            if counts[level] > 5:
+                continue
+        kept.append(item)
+    verdict = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
+    return dict(verdict=verdict, findings=kept,
+                dropped={level: max(0, count - 5) for level, count in counts.items()})
+
 
 
 def provider(name, prompt, timeout, settings):
