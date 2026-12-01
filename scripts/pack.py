@@ -66,7 +66,7 @@ DEFAULTS = {
     "review": {"reviewers": [], "required": "", "timeout": 600, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},
     "ci": {"workflow": "", "required_checks": []},
-    "landing": {"base": "compare", "local_checks": [], "resolution_comment": False},
+    "landing": {"base": "compare", "local_checks": [], "resolution_comment": False, "disposable_dirs": []},
 }
 
 
@@ -95,6 +95,12 @@ def config(source):
     need(r["required"] in providers and r["timeout"] > 0, "Select an enabled required reviewer and positive timeout")
     need(c["finish"] in {"pr", "land"}, "Choose finish=pr or land")
     need(c["landing"]["base"] in {"compare", "protected"}, "Choose compare or protected base verification")
+    for directory in c["landing"]["disposable_dirs"]:
+        path = Path(directory)
+        need(path.parts and not path.is_absolute() and directory == path.as_posix()
+             and not any(part.casefold() in {"..", ".git"} for part in path.parts)
+             and not any(ch in directory for ch in "*?[]"),
+             "Disposable directories must be literal project-relative directory paths")
     if c["finish"] == "land" and not c["ci"]["workflow"]:
         need(c["landing"]["local_checks"] or any(c["checks"][k].strip() for k in ("fast","native","app_smoke")),
              "Landing requires CI or at least one configured local check")

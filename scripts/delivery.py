@@ -230,7 +230,7 @@ def review(area, s, c, pr, opt):
     return result
 
 
-def cleanup(state, head):
+def cleanup(state, head, disposable_dirs=()):
     if not state.get("managed"):
         return "Checkout retained for its host"
     path = Path(state["worktree"]).resolve()
@@ -242,8 +242,20 @@ def cleanup(state, head):
         return "Checkout retained: ownership could not be verified"
     if not any(Path(e["worktree"]).resolve() == path and e.get("branch") == ref for e in entries):
         return "Checkout retained: branch or registration changed"
-    if git("-C", str(path), "rev-parse", "HEAD") != head or git("-C", str(path), "status", "--porcelain", "--untracked-files=all", "--ignored"):
-        return "Checkout retained: local files or commits differ from the merged candidate"
+    if git("-C", str(path), "rev-parse", "HEAD") != head:
+        return "Checkout retained: local commits differ from the merged candidate"
+    status = subprocess.check_output(["git", "-C", str(path), "status", "--porcelain=v1", "-z",
+                                      "--no-renames", "--untracked-files=normal", "--ignored=matching"])
+    retained = []
+    for record in status.split(b"\0"):
+        if not record:
+            continue
+        name = os.fsdecode(record[3:])
+        if record.startswith(b"!! ") and name.endswith("/") and name[:-1] in disposable_dirs:
+            continue
+        retained.append(name)
+    if retained:
+        return "Checkout retained: " + ", ".join(repr(name) for name in retained)
     os.chdir(main)
     git("worktree", "remove", str(path))
     if any(e.get("branch") == ref for e in worktrees()):
@@ -292,7 +304,7 @@ def dispatch(entry, args):
         save(shared / "run.json", state)
         if result["outcome"] == "merged":
             try:
-                result["cleanup"] = cleanup(state, result["head"])
+                result["cleanup"] = cleanup(state, result["head"], c["landing"]["disposable_dirs"])
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 result["cleanup"] = f"Cleanup incomplete: {exc}"
             save(shared / "run.json", state)

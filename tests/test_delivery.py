@@ -328,3 +328,23 @@ class WorktreeTest(unittest.TestCase):
         from pack import claim
         with patch("pack.gh", side_effect=[OSError("response lost"), dict(assignees=[dict(login="me")])]):
             claim("a/b", 4, dict(assignees=[]), "me")
+
+    def test_only_declared_ignored_directories_are_disposable(self):
+        from pack import ticket_worktree
+        from delivery import cleanup
+        with fixture():
+            head = change(".gitignore", "node_modules/\n.env.local\n")
+            path, owned = ticket_worktree(4, "agent/issue-4", head, False, "agent/issue-")
+            checkout = Path(path)
+            state = dict(worktree=path, ticket_branch="agent/issue-4", branch="trunk", managed=owned)
+            modules = checkout/"node_modules"
+            modules.mkdir()
+            (modules/"dependency").touch()
+            self.assertIn("node_modules", cleanup(state, head))
+            secret = checkout/".env.local"
+            secret.touch()
+            self.assertIn(".env.local", cleanup(state, head, ["node_modules"]))
+            self.assertTrue(secret.exists())
+            secret.unlink()
+            self.assertIn("Removed", cleanup(state, head, ["node_modules"]))
+            self.assertFalse(checkout.exists())
