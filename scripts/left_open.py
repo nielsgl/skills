@@ -87,9 +87,10 @@ def managed_comment(repo, issue, marker):
 def upsert(repo, issue, old, body):
     if old:
         if old["body"] != body:
-            gh("api", "--method", "PATCH", f"repos/{repo}/issues/comments/{old['id']}", "-f", f"body={body}")
+            return gh("api", "--method", "PATCH", f"repos/{repo}/issues/comments/{old['id']}", "-f", f"body={body}")
+        return old
     else:
-        gh("api", "--method", "POST", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={body}")
+        return gh("api", "--method", "POST", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={body}")
 
 
 def publish(s, parent_url, pr, url, lines, detail=""):
@@ -105,14 +106,14 @@ def publish(s, parent_url, pr, url, lines, detail=""):
         body = [marker, detail or f"Tracked in {url}."]
         if lines:
             body.extend(["", "**Not fixed / unverified**", *[f"- {x}" for x in lines]])
-        upsert(repo, issue, old, "\n".join(body))
+        resolution = upsert(repo, issue, old, "\n".join(body)) or old
     if parent:
         with locked(storage() / "parents" / f"{parent}.lock"):
             old = managed_comment(repo, parent, MARKER)
             prefix = row_prefix(repo, issue, pr)
             prior = old["body"].splitlines() if old else []
             rows = [r for r in prior if r.startswith("- ") and not r.startswith(prefix)]
-            rows.extend(prefix + x for x in lines)
+            rows.extend(compact_rows(repo, issue, pr, resolution, lines) if lines else [])
             write_rollup(repo, parent, old, rows)
 
 
@@ -121,11 +122,30 @@ def row_prefix(repo, issue, pr):
     return f"- [#{issue}]({root}/issues/{issue}) · [PR #{pr}]({root}/pull/{pr}) — "
 
 
+def compact_rows(repo, issue, pr, comment, lines):
+    url = f"https://github.com/{repo}/issues/{issue}#issuecomment-{comment['id']}"
+    for index, value in enumerate(lines, 1):
+        accepted = value.startswith("Accepted by owner ")
+        text = value.split(" — ", 1)[-1] if accepted else value
+        level = re.search(r"\[(blocker|minor|noted)\]", text)
+        label = level[1] if level else ("unverified" if value.startswith("Merged, unverified") else "noted")
+        summary = text[level.end():].strip() if level else text
+        summary = summary.removeprefix("Review concern: ").split(" — ", 1)[0]
+        if len(summary) > 110:
+            summary = summary[:109].rstrip() + "…"
+        status = "accepted by owner · " if accepted else ""
+        yield f"{row_prefix(repo,issue,pr)}[{label}] {status}{summary} [Details {index}]({url})"
+
+
 def write_rollup(repo, parent, old, rows):
-    body = "\n".join([MARKER, "### Left open", "", *sorted(set(rows))])
+    levels = ("blocker", "unverified", "minor", "noted")
+    def priority(row):
+        return next((i for i, level in enumerate(levels) if f" — [{level}]" in row), len(levels)), row
+    rows = sorted(set(rows), key=priority)
+    body = "\n".join([MARKER, "### Left open", "", *rows])
     if rows or old:
         upsert(repo, parent, old, body)
-    return sorted(set(rows))
+    return rows
 
 
 def reconcile_parent(repo, parent, issues, unverified=()):
@@ -143,9 +163,9 @@ def reconcile_parent(repo, parent, issues, unverified=()):
                 match = lines and re.fullmatch(r"<!-- ticket-workflow:resolution PR (\d+) -->", lines[0])
                 if match and "**Not fixed / unverified**" in lines:
                     start = lines.index("**Not fixed / unverified**") + 1
-                    rows.extend(row_prefix(repo, number, match[1]) + x[2:] for x in lines[start:] if x.startswith("- "))
+                    rows.extend(compact_rows(repo, number, match[1], comment, [x[2:] for x in lines[start:] if x.startswith("- ")]))
         for issue, pr in unverified:
-            prefix = row_prefix(repo, issue, pr) + "Merged, unverified"
+            prefix = row_prefix(repo, issue, pr) + "[unverified]"
             if not any(row.startswith(prefix) for row in rows):
                 rows.append(prefix + " — the runner could not match the landed commit to a verified finish.")
         result = write_rollup(repo, parent, old, rows)

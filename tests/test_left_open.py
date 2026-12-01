@@ -22,6 +22,17 @@ class TrackerTest(TestCase):
             self.assertIn("#4",result[1])
             self.assertIn("Current type meets the design",result[0])
 
+    def test_rollup_is_short_prioritized_and_links_to_resolution(self):
+        from left_open import compact_rows, write_rollup
+        lines = ["[noted] (reviewer: blocker) " + "extra words " * 120,
+                 "Accepted by owner me at sha (reply) — B1: [blocker] Broken feature — evidence"]
+        rows = list(compact_rows("a/b", 3, 10, {"id": 55}, lines))
+        with patch("left_open.upsert"):
+            result = write_rollup("a/b",1,None,rows)
+        self.assertIn("[blocker] accepted by owner",result[0])
+        self.assertIn("(reviewer: blocker)",result[1])
+        self.assertTrue(all("#issuecomment-55" in row and len(row)<320 for row in result))
+
     def test_concurrent_sources_rebuild_one_parent_comment(self):
         rows = {}
         def api(*args):
@@ -35,8 +46,10 @@ class TrackerTest(TestCase):
                 key = len(rows)+1
                 issue=args[3].split("/")[-2]
                 rows[key]=dict(issue=issue,id=key,body=body,user=dict(login="owner"))
+                return rows[key]
             else:
                 rows[int(args[3].split("/")[-1])]["body"]=body
+                return rows[int(args[3].split("/")[-1])]
         with fixture(),patch("left_open.gh",side_effect=api):
             for issue, text in [(3,"Suggestion — deferred to #4"),(4,"Merged, unverified — tree mismatch")]:
                 for _ in range(2):
