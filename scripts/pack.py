@@ -118,18 +118,31 @@ def require_ready(issue, c):
     need(type(count) is int and count == 0, "Ticket dependencies are unknown or still open")
 
 
-def claim(repo, number, issue):
+class ClaimRefused(ValueError):
+    """GitHub confirmed that this worker cannot own the issue."""
+
+
+def claim_login(issue):
     login = gh("api", "user")["login"]
+    others = {a["login"].casefold() for a in issue["assignees"]} - {login.casefold()}
+    if others:
+        raise ClaimRefused(f"Issue already assigned to {', '.join(sorted(others))}")
+    return login
+
+
+def claim(repo, number, issue, login):
     endpoint = f"repos/{repo}/issues/{number}"
-    owners = {a["login"].casefold() for a in issue["assignees"]}
-    need(not owners - {login.casefold()}, f"Issue already assigned to {', '.join(sorted(owners))}")
-    if not owners:
-        gh("api", "--method", "POST", endpoint + "/assignees", "-f", f"assignees[]={login}")
-        owners = {a["login"].casefold() for a in gh("api", endpoint)["assignees"]}
-        if owners != {login.casefold()}:
-            if login.casefold() in owners:
-                gh("api", "--method", "DELETE", endpoint + "/assignees", "-f", f"assignees[]={login}")
-            raise ValueError("Could not acquire the issue claim exclusively")
+    if not issue["assignees"]:
+        try:
+            gh("api", "--method", "POST", endpoint + "/assignees", "-f", f"assignees[]={login}")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            # A lost response can follow a successful assignment. Read GitHub's state below.
+            pass
+    owners = {a["login"].casefold() for a in gh("api", endpoint)["assignees"]}
+    if owners != {login.casefold()}:
+        if login.casefold() in owners and not issue["assignees"]:
+            gh("api", "--method", "DELETE", endpoint + "/assignees", "-f", f"assignees[]={login}")
+        raise ClaimRefused("Could not acquire the issue claim exclusively")
 
 
 def take_over(path, state, worker, expected):
@@ -175,7 +188,30 @@ def worktrees():
                  for field in record.split("\0")) for record in records]
 
 
-def ticket_worktree(issue, branch, base, fresh, prefix):
+def undo_checkout(path, branch, expected, existing, original_branch=None, original_head=None):
+    def local(*args):
+        return git("-C", str(path), *args)
+
+    need(local("branch", "--show-current") == branch and local("rev-parse", "HEAD") == expected,
+         f"Checkout changed during claim; preserved {path}")
+    if original_head is None:
+        need(not local("status", "--porcelain", "--untracked-files=all", "--ignored"),
+             f"Local files appeared during claim; preserved {path}")
+        git("worktree", "remove", str(path))
+    else:
+        need(not local("status", "--porcelain", "--untracked-files=all"),
+             f"Local edits appeared during claim; preserved {path}")
+        if original_branch:
+            need(local("rev-parse", f"refs/heads/{original_branch}") == original_head,
+                 f"Original branch moved during claim; preserved {path}")
+            local("switch", "--no-overwrite-ignore", original_branch)
+        else:
+            local("switch", "--no-overwrite-ignore", "--detach", original_head)
+    if not existing and not any(e.get("branch") == f"refs/heads/{branch}" for e in worktrees()):
+        git("update-ref", "-d", f"refs/heads/{branch}", expected)
+
+
+def ticket_worktree(issue, branch, base, fresh, prefix, undo=None):
     git("check-ref-format", "--branch", branch)
     entries = worktrees()
     main = Path(entries[0]["worktree"]).resolve()
@@ -199,10 +235,14 @@ def ticket_worktree(issue, branch, base, fresh, prefix):
         if not current_branch:
             need(git("for-each-ref", "--contains=HEAD", "--format=%(refname)", "refs/heads", "refs/remotes"),
                  "Preserve the host checkout's detached commits before switching branches")
+        original_head = git("rev-parse", "HEAD")
+        expected = git("rev-parse", branch if existing else base)
         if existing:
-            git("switch", branch)
+            git("switch", "--no-overwrite-ignore", branch)
         else:
-            git("switch", "-c", branch, base)
+            git("switch", "--no-overwrite-ignore", "-c", branch, base)
+        if undo is not None:
+            undo.callback(undo_checkout, here, branch, expected, existing, current_branch, original_head)
         return str(here), False
     need(not folder.is_symlink() and not git("-C", str(main), "ls-files", "--", folder.name),
          "Worktree directory overlaps existing project files")
@@ -214,10 +254,13 @@ def ticket_worktree(issue, branch, base, fresh, prefix):
             out.write("\n" + pattern + "\n")
     folder.mkdir(exist_ok=True)
     path = Path(tempfile.mkdtemp(prefix=f"issue-{issue}-", dir=folder))
+    expected = git("rev-parse", branch if existing else base)
     if existing:
         git("worktree", "add", str(path), branch)
     else:
         git("worktree", "add", "-b", branch, str(path), base)
+    if undo is not None:
+        undo.callback(undo_checkout, path, branch, expected, existing)
     return str(path), True
 
 
@@ -256,6 +299,7 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
              "Project config disagrees with the GitHub repository or base")
         issue_data = gh("api", f"repos/{name}/issues/{issue}")
         require_ready(issue_data, c)
+        login = claim_login(issue_data)
         attempt = Path(tempfile.mkdtemp(dir=area, prefix="attempt-")) if previous else area
         rev = git("-C", str(ROOT), "rev-parse", "HEAD")
         pack = attempt / "pack"
@@ -267,9 +311,14 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
         ticket_branch = f"{c['branch_prefix']}{issue}" + (f"-{attempt.name}" if previous else "")
-        checkout, managed = ticket_worktree(issue, ticket_branch, base, bool(previous), c["branch_prefix"])
+        undo = contextlib.ExitStack()
+        checkout, managed = ticket_worktree(issue, ticket_branch, base, bool(previous), c["branch_prefix"], undo)
         state.update(worker=worker, released=False, worktree=checkout, ticket_branch=ticket_branch, managed=managed)
-        claim(name, issue, issue_data)
+        try:
+            claim(name, issue, issue_data, login)
+        except ClaimRefused:
+            undo.close()
+            raise
         if previous:
             save(Path(previous["pack"]).parent / "archived-run.json", previous)
         save(path, state)

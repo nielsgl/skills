@@ -223,7 +223,7 @@ class TakeoverTest(unittest.TestCase):
     def test_transfer_and_resume_pinned_review(self):
         from pack import save, read, storage
         repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
-        with fixture(), patch("pack.gh", return_value=repo), patch("pack.claim"), patch("pack.require_ready"):
+        with fixture(), patch("pack.gh", return_value=repo), patch("pack.claim"), patch("pack.claim_login", return_value="me"), patch("pack.require_ready"):
             with self.assertRaisesRegex(ValueError, "No active claim"):
                 begin(4, "new", takeover=True)
             first = begin(4, "old")
@@ -295,8 +295,36 @@ class WorktreeTest(unittest.TestCase):
 
     def test_worktree_failure_precedes_assignment(self):
         repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
-        with fixture(), patch("pack.gh", return_value=repo), patch("pack.require_ready"), patch("pack.claim") as claim:
+        with fixture(), patch("pack.gh", return_value=repo), patch("pack.claim_login", return_value="me"), patch("pack.require_ready"), patch("pack.claim") as claim:
             with patch("pack.ticket_worktree", side_effect=ValueError("checkout unavailable")):
                 with self.assertRaisesRegex(ValueError, "checkout unavailable"):
                     begin(4, "worker")
             claim.assert_not_called()
+
+    def test_refused_claim_restores_only_this_invocations_checkout(self):
+        from pack import worktrees, ClaimRefused
+        for kind in ("managed", "detached", "named", "existing_branch", "existing_checkout"):
+            with self.subTest(kind=kind), fixture() as area:
+                repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
+                issue = dict(assignees=[], labels=[dict(name="ready-for-agent")], state="open",
+                             issue_dependencies_summary=dict(blocked_by=0))
+                host = area/"host"
+                branch = "agent/issue-4"
+                if kind in {"detached", "named", "existing_checkout"}:
+                    args = ["--detach"] if kind == "detached" else ["-b", branch if kind == "existing_checkout" else "host"]
+                    git("worktree", "add", *args, str(host), "trunk")
+                    os.chdir(host)
+                if kind == "existing_branch":
+                    git("branch", branch)
+                before = worktrees()
+                branches = git("show-ref", "--heads")
+                with patch("pack.gh", side_effect=[repo, issue, dict(login="me"), {}, dict(assignees=[dict(login="other")])]):
+                    with self.assertRaises(ClaimRefused):
+                        begin(4, "worker")
+                self.assertEqual(worktrees(), before)
+                self.assertEqual(git("show-ref", "--heads"), branches)
+
+    def test_claim_readback_recovers_lost_response(self):
+        from pack import claim
+        with patch("pack.gh", side_effect=[OSError("response lost"), dict(assignees=[dict(login="me")])]):
+            claim("a/b", 4, dict(assignees=[]), "me")

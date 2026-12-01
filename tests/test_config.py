@@ -48,18 +48,18 @@ class ConfigTest(unittest.TestCase):
 
 class ClaimTest(unittest.TestCase):
     def test_racing_claim(self):
-        from pack import claim
+        from pack import claim, claim_login
         from unittest.mock import patch
         me = dict(login="me")
         theirs = dict(login="another")
-        with patch("pack.gh", side_effect=[me, {}, dict(assignees=[me, theirs]), {}]) as api:
+        with patch("pack.gh", side_effect=[{}, dict(assignees=[me, theirs]), {}]) as api:
             with self.assertRaisesRegex(ValueError, "exclusively"):
-                claim("a/b", 3, dict(assignees=[]))
+                claim("a/b", 3, dict(assignees=[]), "me")
             self.assertIn("DELETE", api.call_args.args)
             self.assertIn("assignees[]=me", api.call_args.args)
         with patch("pack.gh", return_value=me) as api:
             with self.assertRaisesRegex(ValueError, "already assigned"):
-                claim("a/b", 3, dict(assignees=[theirs]))
+                claim_login(dict(assignees=[theirs]))
             self.assertEqual(api.call_count, 1)
 
 class SetupTest(unittest.TestCase):
