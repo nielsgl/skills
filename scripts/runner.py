@@ -1,4 +1,5 @@
 """Plan and reconcile one PRD. Host workers receive durable launch reservations."""
+from collections import Counter
 import argparse
 import json
 import os
@@ -96,6 +97,8 @@ def reconcile(state, repo, labels, issues, statuses, records):
             starts.append(dict(issue=int(k), title=issue["title"], **worker))
             occupied.add(k)
         elif worker:
+            if host == "waiting":
+                occupied.add(k)
             if host == "failed":
                 worker["failed"] = True
             outcomes[k] = dict(outcome={"waiting":"blocked", "failed":"failed"}.get(host, "unknown"),
@@ -267,6 +270,10 @@ def main(args):
                 if current:
                     outcome, url = current
                     state["latest"][k] = dict(outcome=outcome, pr=url)
+                    if outcome == "waiting_for_human":
+                        receipt = records[k].get("last_finish", {})
+                        state["latest"][k].update(reason=receipt.get("reason", "Owner approval required"),
+                                                 pending_checks=receipt.get("pending_checks", {}))
                     if outcome == "merged_unverified":
                         unverified.append((k, int(url.rsplit("/", 1)[1])))
                 elif state["latest"].get(k, {}).get("pr"):
@@ -284,7 +291,11 @@ def main(args):
             left = reconcile_parent(repo, opt.parent, issues, unverified)
             state["closed_out"] = True
             save(path, state)
-            return dict(tickets=state["latest"], left_open=left)
+            batch = {k: row for k,row in state["latest"].items() if k in state["workers"]}
+            earlier = Counter(row["outcome"] for k,row in state["latest"].items()
+                              if k not in batch and (issues.get(k, {}).get("state") == "closed" or row.get("pr")))
+            return dict(tickets=state["latest"], left_open=left, batch=batch, earlier=dict(earlier),
+                        parent_url=f"https://github.com/{repo}/issues/{opt.parent}")
         if opt.new and state:
             need(state.get("closed_out"), "Close out the prior batch before starting another")
             save(area / f"previous-{uuid.uuid4().hex}.json", state)
@@ -313,8 +324,7 @@ def main(args):
                 turn = codex_turn(tid)
                 if turn:
                     worker["checked_access"] = tid
-                    if turn["access"] == "restricted":
-                        events.append(f"#{k}: worker {tid} started restricted")
+                    worker["access"] = turn["access"]
         if state.get("halted") and not state.get("reported_halt"):
             events.append("Two tickets failed after retry; this batch starts no new tickets")
             state["reported_halt"] = True

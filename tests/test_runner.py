@@ -83,6 +83,7 @@ class RunnerCommandsTest(TestCase):
                 pr = dict(state="OPEN",isDraft=False,headRefOid="a",url="url",closingIssuesReferences=[dict(url=case.issues["4"]["html_url"])])
                 with patch("runner.gh",return_value=pr), patch("runner.reconcile_parent",return_value=["#4: a remaining item"]):
                     final=main(["closeout","1"])
+                    self.assertEqual(set(final["batch"]), {"4"})
                     self.assertEqual(final["tickets"]["4"]["review_counts"],counts)
                     self.assertEqual(final["left_open"],["#4: a remaining item"])
                     self.assertEqual(final["tickets"]["4"]["thread"],"host-thread")
@@ -161,5 +162,11 @@ class UnattendedTest(TestCase):
                 launch = main(["next","1","--host","codex","--max-tickets","1"])["start"][0]
                 main(["started","1","--issue","4","--thread","worker","--token",launch["token"]])
                 args=["next","1","--host","codex","--statuses",'{"worker":"running"}']
-                self.assertIn("restricted",main(args)["events"][0])
+                self.assertEqual(main(args)["events"],[])
+                self.assertEqual(main(["threads","1"])["4"]["access"],"restricted")
+                self.assertEqual(main(args)["events"],[])
+                args[-1] = '{"worker":"waiting"}'
+                waiting = main(args)
+                self.assertFalse(waiting["done"])
+                self.assertIn("worker waiting", waiting["events"][0])
                 self.assertEqual(main(args)["events"],[])

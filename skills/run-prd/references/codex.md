@@ -1,6 +1,6 @@
 # Codex coordinator
 
-Start in the adopting project's **Local** environment in its primary checkout, with **Full access** selected. The runner checks the actual checkout and the coordinator's current turn settings. Check the first turn of each created worker separately; `next` reports restricted access once. The optional owner-installed permission hook may handle individual requests. See [the upstream inheritance report](https://github.com/openai/codex/issues/58450).
+Start in the adopting project's **Local** environment in its primary checkout, with **Full access** selected. The runner checks the actual checkout and the coordinator's current turn settings. Check the first turn of each created worker separately; `next` records the effective access. Notify only when the host shows an actual waiting request. The optional owner-installed permission hook may handle individual requests. See [the upstream inheritance report](https://github.com/openai/codex/issues/58450).
 
 Read `watch P` for the schedule ID. Use the Automations tool to find or create one heartbeat on this coordinator thread named `run-prd #P`, with `FREQ=MINUTELY;INTERVAL=5` and prompt “Run one short pass of $run-prd #P in this project.” Reuse the matching thread heartbeat after a restart. Save its ID with `watch P --schedule-id ID`. Pause it after three failed passes, reactivate on explicit continuation, and delete it on successful closeout. If the host cannot schedule it, report the limitation.
 
