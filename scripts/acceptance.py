@@ -1,4 +1,5 @@
 """Verify an explicit release in the personal worker chat that showed the handoff."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,15 +18,24 @@ def remaining(review):
             for key, decision in entry["decisions"].items():
                 if decision["action"] == "remaining":
                     finding = entry["findings"][key]
-                    items[key] = disposition_line(finding, decision)
+                    items[key] = dict(trigger=finding["trigger"], consequence=finding["consequence"],
+                                      detail=disposition_line(finding, decision))
                 else:
                     items.pop(key, None)
     return items
 
 
+def short(value, limit):
+    value = " ".join(value.split())
+    return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+
+
 def card(pr, items):
-    lines = [f"Accept the following blockers and merge {pr['url']} at {pr['headRefOid']}?"]
-    lines.extend(f"- {key}: {items[key]}" for key in sorted(items))
+    # Bind approval to the complete text even when the visible summaries are clipped.
+    digest = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
+    lines = [f"Accept the following blockers ({digest}) and merge {pr['url']} at {pr['headRefOid']}?"]
+    for key, item in sorted(items.items()):
+        lines.append(f"- {short(key, 36)}: {short(item['trigger'], 80)} → {short(item['consequence'], 80)}")
     return "\n".join([*lines, "", f"To accept all of them, reply: {REPLY}"])
 
 
@@ -79,13 +89,16 @@ def verify(state, owners, pr, review, head, ref):
         need(os.environ.get("CLAUDE_SESSION_ID") == worker, "Run acceptance in the claimed worker chat")
         logs = list((Path.home()/".claude/projects").glob(f"*/{worker}.jsonl"))
     need(len(logs) == 1, "Cannot identify one local worker transcript")
+    prompt = card(pr, items)
     previous = None
     authorized_ref = None
     with logs[0].open() as stream:
         for assistant, message_id, message, human in host_messages(stream, host, worker):
             if not assistant:
-                matches = human and previous == card(pr, items) and ref in {message_id, "latest"} and message == REPLY
+                has_prompt = isinstance(previous, str) and ("\n" + previous.rstrip()).endswith("\n" + prompt)
+                matches = human and has_prompt and ref in {message_id, "latest"} and message == REPLY
                 authorized_ref = message_id if matches else None
             previous = message if assistant else None
     need(authorized_ref, "Expected the owner's explicit reply to the current blocker handoff in this worker chat")
-    return dict(owner=login, head=head, worker=worker, ref=authorized_ref, items=items)
+    return dict(owner=login, head=head, worker=worker, ref=authorized_ref,
+                items={key: item["detail"] for key, item in items.items()})

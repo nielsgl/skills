@@ -9,6 +9,16 @@ from acceptance import REPLY, card, verify, remaining
 
 
 class OwnerChatTest(TestCase):
+    def test_long_blocker_shows_both_parts_on_one_line(self):
+        item = dict(trigger="open\n" * 100, consequence="lost\n" * 100, detail="full evidence")
+        pr = dict(url="PR", headRefOid="a"*40)
+        text = card(pr, {"B1":item})
+        line, = [line for line in text.splitlines() if line.startswith("- ")]
+        self.assertLessEqual(len(line), 203)
+        self.assertIn("… → lost", line)
+        self.assertNotIn("full evidence", text)
+        self.assertNotEqual(text, card(pr, {"B1":dict(item,trigger=item["trigger"]+"again")}))
+
     def test_scoped_interactive_replies(self):
         worker = "ba7872cd-864d-49e9-853d-5b126860169a"
         state = dict(worker=worker,repo="a/b")
@@ -16,6 +26,7 @@ class OwnerChatTest(TestCase):
         review = dict(reviewed_head=pr["headRefOid"],history=[dict(stage="disposition",
                       decisions={"x":dict(action="remaining", evidence="reproduced")}, findings={"x":dict(trigger="open",consequence="lost")})])
         prompt = card(pr, remaining(review))
+        final = "Waiting for human. CI passed.\n\n" + prompt + "\n"
         with TemporaryDirectory() as d, patch("acceptance.Path.home",return_value=Path(d)):
             binding = Path(d)/".config/ticket-workflow/chat-owners.json"
             binding.parent.mkdir(parents=True)
@@ -29,13 +40,15 @@ class OwnerChatTest(TestCase):
                         if client:
                             item["client_id"]="app"
                         return dict(type="event_msg",payload=dict(type="item_completed",thread_id=worker,item=item))
-                    question = event("AgentMessage",prompt)
+                    question = event("AgentMessage",final)
+                    superseded = event("AgentMessage",prompt + "\nHold this merge.")
                     answer = event("UserMessage",REPLY)
                     fake = event("UserMessage",REPLY,False)
                 else:
                     folder = Path(d)/".claude/projects/project"
                     log = folder/f"{worker}.jsonl"
-                    question=dict(type="assistant",sessionId=worker,uuid="card",message=dict(content=[dict(type="text",text=prompt)]))
+                    question=dict(type="assistant",sessionId=worker,uuid="card",message=dict(content=[dict(type="text",text=final)]))
+                    superseded=dict(question,message=dict(content=[dict(type="text",text=prompt + "\nHold this merge.")]))
                     answer=dict(type="user",sessionId=worker,turnOrigin="human",uuid="reply",message=dict(content=REPLY))
                     fake=dict(answer,turnOrigin="sdk")
                 folder.mkdir(parents=True)
@@ -45,7 +58,7 @@ class OwnerChatTest(TestCase):
                     write(question,answer)
                     def check(head=pr["headRefOid"], ref="reply", owners=("owner",)):
                         return verify(state,owners,pr,review,head,ref)
-                    self.assertEqual(check()["items"],remaining(review))
+                    self.assertIn("reproduced",check()["items"]["x"])
                     self.assertEqual(check(ref="latest")["ref"],"reply")
                     for invalid in [dict(ref="wrong"),dict(head="b"*40),dict(owners=["another"])]:
                         with self.assertRaises(ValueError):
@@ -55,7 +68,7 @@ class OwnerChatTest(TestCase):
                     with self.assertRaises(ValueError):
                         check()
                     decision["evidence"] = "reproduced"
-                    for events in [(answer,), (question,fake), (question,answer,fake)]:
+                    for events in [(answer,), (question,fake), (question,answer,fake), (question,superseded,answer)]:
                         write(*events)
                         with self.assertRaises(ValueError):
                             check()
