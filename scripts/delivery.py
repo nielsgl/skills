@@ -69,8 +69,17 @@ def provider(name, prompt, timeout, settings):
                     "-c", "memories.generate_memories=false", "--output-schema", str(schema),
                     "--output-last-message", str(output), "-"]
         else:
+            try:
+                common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+            except (OSError, subprocess.SubprocessError) as exc:
+                return {"error": f"Cannot locate Git metadata for the reviewer sandbox: {exc}"}
+            sandbox = dict(enabled=True, autoAllowBashIfSandboxed=True, allowUnsandboxedCommands=False,
+                           failIfUnavailable=True, filesystem=dict(denyWrite=[str(Path.cwd().resolve()), str(common)]))
+            prompt += ("\nClaude shell: use sandboxed Bash for read-only commands. In dontAsk mode output "
+                       "redirection may be refused before execution. Use inline scripts and print to stdout.")
             args = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
-                    "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
+                    "--setting-sources", "", "--settings", json.dumps({"sandbox":sandbox}),
+                    "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob",
                     "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
         options = []
         if settings["model"]:

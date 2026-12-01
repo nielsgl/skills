@@ -32,11 +32,35 @@ class ProviderOptionsTest(unittest.TestCase):
         from delivery import provider
         from unittest.mock import patch
         for name in ["codex", "claude"]:
-            with self.subTest(provider=name), patch("delivery.subprocess.run", side_effect=OSError("offline")) as cli:
+            with self.subTest(provider=name), patch("delivery.git",return_value="/fixture/.git"), patch("delivery.subprocess.run", side_effect=OSError("offline")) as cli:
                 provider(name, "prompt", 30, {"model":"example-model","effort":"high"})
                 args = cli.call_args.args[0]
                 self.assertEqual(args[args.index("--model")+1], "example-model")
                 self.assertIn('model_reasoning_effort="high"' if name == "codex" else "--effort", args)
+                if name == "claude":
+                    import json
+                    from pathlib import Path
+                    self.assertIn("Bash", args[args.index("--tools")+1].split(","))
+                    self.assertNotIn("Bash", args[args.index("--allowedTools")+1].split(","))
+                    config = json.loads(args[args.index("--settings")+1])["sandbox"]
+                    self.assertTrue(config["enabled"] and config["failIfUnavailable"] and config["autoAllowBashIfSandboxed"])
+                    self.assertFalse(config["allowUnsandboxedCommands"])
+                    self.assertIn(str(Path.cwd().resolve()),config["filesystem"]["denyWrite"])
+                    self.assertIn("/fixture/.git",config["filesystem"]["denyWrite"])
+
+    def test_sandbox_startup_failures_are_reported_without_retry(self):
+        from delivery import provider
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+        for message in ("Linux sandbox dependency unavailable", "Nested sandbox could not start"):
+            failure = CompletedProcess([], 1, stdout="", stderr=message)
+            with self.subTest(message=message), patch("delivery.git", return_value="/repo/.git"), patch(
+                "delivery.subprocess.run", return_value=failure
+            ) as cli:
+                response = provider("claude", "Review", 10, {"model":"", "effort":""})
+                self.assertIn(message, response["error"])
+                self.assertNotIn("report", response)
+                cli.assert_called_once()
 
 class CriterionTest(unittest.TestCase):
     def test_quote_must_be_in_the_tickets_own_criteria(self):
