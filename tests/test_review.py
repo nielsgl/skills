@@ -106,3 +106,23 @@ class LevelTest(unittest.TestCase):
         result = validate(dict(verdict="approve",verification_limits=[],findings=[loss]))
         self.assertEqual(result["verdict"],"changes_required")
         self.assertEqual(result["findings"][0]["level"],"blocker")
+
+class RepairBasisTest(unittest.TestCase):
+    def test_timer_variants_and_same_input_regression(self):
+        from delivery import scope_report, combine_reports
+        from test_delivery import FINDING
+        old = dict(FINDING,trigger="or maybe ten",consequence="starts timer")
+        prior = {"broad-1":old}
+        findings = [dict(old, basis="unfixed", prior_id="broad-1", trigger="or maybe ten instead"),
+                    dict(old, basis="unfixed", prior_id="broad-1"),
+                    dict(old, basis="regression", prior_id="broad-1", trigger="two or three eggs",
+                         base_run="aaa: two or three eggs → started seven minutes",head_run="bbb: two or three eggs → no timer"),
+                    dict(old, basis="new",irrecoverable_data_loss=True,trigger="lost source file")]
+        report = {"findings":findings}
+        scope_report(report, prior, "aaa","bbb")
+        combined = combine_reports("check2",{"codex":{"report":report}},prior)
+        self.assertEqual(combined["check2-codex-1"]["original_level"],"blocker")
+        self.assertEqual(combined["check2-codex-1"]["level"],"noted")
+        self.assertEqual(combined["broad-1"]["trigger"],"or maybe ten")
+        self.assertEqual(combined["check2-codex-3"]["level"],"blocker")
+        self.assertEqual(combined["check2-codex-4"]["level"],"blocker")

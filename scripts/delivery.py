@@ -10,8 +10,8 @@ import tempfile
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 LEVELS = ("blocker", "minor", "noted")
-FIELDS = {k: {"type":"string"} for k in ("location","trigger","consequence","evidence","criterion_quote","prior_id")}
-for key, choices in {"level":LEVELS, "trigger_type":["normal","forced"], "method":["ran","traced"]}.items():
+FIELDS = {k: {"type":"string"} for k in ("location","trigger","consequence","evidence","criterion_quote","prior_id","base_run","head_run","owner_check")}
+for key, choices in {"basis":["new","unfixed","regression"], "level":LEVELS, "trigger_type":["normal","forced"], "method":["ran","traced"]}.items():
     FIELDS[key] = {"type":"string", "enum":list(choices)}
 FIELDS["required_outcome"] = {"type":"boolean"}
 FIELDS["irrecoverable_data_loss"] = {"type":"boolean"}
@@ -42,7 +42,7 @@ def validate(report):
             if spec["type"] == "boolean":
                 need(type(value) is bool, f"Expected a boolean for {key}")
             else:
-                need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id"})
+                need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id","base_run","head_run","owner_check"})
                      and value in spec.get("enum", [value]), f"Invalid {key}")
         item = item.copy()
         item["required_outcome"] = item["required_outcome"] and bool(item["criterion_quote"].strip())
@@ -212,8 +212,41 @@ def assess(ids, filename, state=None):
 def combine_reports(stage, reports, prior):
     """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
     def signature(f):
+def run_matches(evidence, sha, trigger):
+    result = evidence.replace(sha, "").replace(trigger, "").strip(" :-–→")
+    return sha in evidence and trigger in evidence and bool(result)
+
+
+def scope_report(report, prior, base, head):
+    kept = []
+    noted = 0
+    for f in report["findings"]:
+        previous = prior.get(f.get("prior_id"))
+        same = previous and f["trigger"].strip() == previous["trigger"].strip() and f["consequence"].strip() == previous["consequence"].strip()
+        unfixed = f.get("basis") == "unfixed" and same and f["method"] == "ran"
+        regression = (f.get("basis") == "regression" and f["method"] == "ran"
+                      and run_matches(f.get("base_run", ""), base, f["trigger"])
+                      and run_matches(f.get("head_run", ""), head, f["trigger"]))
+        if not unfixed:
+            f["prior_id"] = ""
+            if not regression:
+                f["basis"] = "new"
+                if f["level"] != "noted" and not f["irrecoverable_data_loss"]:
+                    f.setdefault("original_level", f["level"])
+                    f["level"] = "noted"
+        if f["level"] == "noted":
+            noted += 1
+            if noted > 5:
+                dropped = report.setdefault("dropped", {})
+                dropped["noted"] = dropped.get("noted", 0) + 1
+                continue
+        kept.append(f)
+    report["findings"] = kept
+    report["verdict"] = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
+
+
         return tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
-    known = {signature(f): key for key, f in prior.items()}
+    known = {}
     combined = {}
     for name, response in reports.items():
         for i, finding in enumerate(response.get("report", {}).get("findings", []), 1):
@@ -283,8 +316,8 @@ def review(area, s, c, pr, opt):
         if rules:
             standard += "\n" + git("show", f"{s['policy']}:{rules}")
     scope = ("Decide whether this ticket can merge." if stage == "broad" else
-             "Inspect only the delta since the previous review. Report only a finding left unfixed "
-             "or a direct regression caused by this delta. Apply the same levels.")
+             "Inspect only the delta since the previous review. A repair can block for an original finding left unfixed "
+             "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
     prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
@@ -302,6 +335,8 @@ def review(area, s, c, pr, opt):
                 finding["required_outcome"] = False
         response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
     save(area / f"{stage}-{head}-reports.json", reports)
+        if stage != "broad" and "report" in response:
+            scope_report(response["report"], pending, base, head)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     pending = combine_reports(stage, reports, pending)
     entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)

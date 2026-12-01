@@ -19,7 +19,8 @@ def disposition_line(finding, d):
         detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
     elif d.get("exclusion"):
         detail += f" ({line(d['exclusion'])})"
-    return f"[{finding.get('level', 'blocker')}] {detail}"
+    original = f" (reviewer: {finding['original_level']})" if finding.get("original_level") else ""
+    return f"[{finding.get('level', 'blocker')}]{original} {detail}"
 
 
 def review_summary(area, pr, filename):

@@ -15,3 +15,7 @@ For a finding still present after a repair, set prior_id to its ID from the prev
 For free-form input, use the ticket’s examples and everyday ways to make the same request. Treat unusual wording with a small effect as minor. An unsafe fallback can still block: if the ticket promises clarification, silently performing the wrong operation breaks that promise. Regressions and data loss in normal use still block. A forced trigger still blocks when it loses user data the user cannot recreate.
 
 Record checks you could not repeat in `verification_limits`. Use an empty list when there are none. Report missing required evidence as a finding only when the ticket actually lacks it.
+
+Use basis new at broad review. On repair checks, an unfixed finding must rerun the previous finding’s exact input and observe the same consequence. Copy its trigger and consequence verbatim and use its prior_id. For a regression, run the identical input on both comparison commits. Give the full SHA, the verbatim trigger, the command and its observed result in base_run and head_run. Leave prior_id empty. A different input without this comparison is new and is listed as noted unless it loses irreplaceable user data. Leave unused run fields empty.
+
+Set owner_check only for a quoted required outcome whose sole missing evidence requires a human observation. Describe the action and what a pass looks like. Leave it empty for product defects and agent-runnable checks.

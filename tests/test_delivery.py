@@ -100,7 +100,7 @@ class RepairScopeTest(unittest.TestCase):
 
 
 OK = dict(report=dict(verdict="approve", findings=[]))
-FINDING = dict(level="blocker", method="traced", trigger_type="normal", evidence="product:1 returns wrong value",
+FINDING = dict(level="blocker", method="ran", trigger_type="normal", basis="new", base_run="", head_run="", owner_check="", evidence="product:1 returns wrong value",
                required_outcome=False, criterion_quote="", irrecoverable_data_loss=False, prior_id="",
                location="product:1", trigger="open", consequence="wrong output")
 BUG = dict(report=dict(verdict="changes_required", findings=[FINDING]))
@@ -127,7 +127,9 @@ class ReviewSequenceTest(unittest.TestCase):
                         return {"error":"offline"}
                     if case == "minor_fixed" and name == "claude":
                         # Independent regression at each step, unlike the repeatedly unfixed blocker.
-                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"])]))
+                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"], basis="regression",base_run=git("rev-parse","HEAD^")+" open passed",head_run=pr["headRefOid"]+" open failed")]))
+                    if case=="final_blocker" and name=="claude":
+                        return dict(report=dict(report["report"],findings=[dict(FINDING,basis="unfixed",prior_id="broad-claude-1")]))
                     return report if name=="claude" else OK
                 with patch("delivery.provider",side_effect=fake) as provider, patch("delivery.gh",return_value={}):
                     def invoke():
@@ -216,7 +218,7 @@ class LateFixTest(unittest.TestCase):
                 else:
                     change("ci", "late change")
                 pr["headRefOid"] = git("rev-parse", "HEAD")
-                responses = [BUG, OK] if case.startswith("fix") else [OK, OK]
+                responses = [dict(report=dict(verdict="changes_required",findings=[dict(FINDING,basis="regression",base_run=reviewed+" open passed",head_run=pr["headRefOid"]+" open failed")])), OK] if case.startswith("fix") else [OK, OK]
                 with patch("delivery.gh", return_value={}), patch("delivery.provider", side_effect=responses) as runner:
                     def invoke():
                         return review(area, state, c, pr, args)
