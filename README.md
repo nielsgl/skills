@@ -20,7 +20,7 @@ Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fix
 
 Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
 
-Use `scripts/finish` for the configured finish. Automatic landing is opt-in. The pinned `scripts/land` also handles full land-mode tickets. Iris first exercised verified landing on PR #17. Use the local fixtures for changes to merge, reconciliation and cleanup behavior.
+Use `scripts/finish` for the configured finish. Automatic landing is opt-in. The pinned `scripts/land` also handles full land-mode tickets. Use the local fixtures for changes to merge, reconciliation and cleanup behavior.
 
 Start a ticket in a host-created worktree when available. The pack resumes an existing ticket checkout or attaches the ticket branch to the host worktree. Starting in the primary checkout creates a separate worktree under `.ticket-worktrees/`. Run records stay under the Git common directory. A verified merge removes a clean pack-created checkout, including ignored files, and its merged branch. Use `landing.keep` to preserve a checkout containing specific ignored paths. The host manages its own worktrees. A released ticket reopened with `begin N --fresh` starts a new branch at the fetched default branch.
 
@@ -33,7 +33,7 @@ Use `$run-prd #P` or `/run-prd P` in the adopting project to coordinate a parent
 The standard installer only links skills. To enable automatic permission decisions, the owner runs the following separate command with the **complete list of trusted primary checkouts**:
 
 ```sh
-~/code/skills/scripts/install-permission-hook ~/code/iris
+./scripts/install-permission-hook /path/to/primary-checkout
 ```
 
 Review the registered command in Codex's `/hooks` interface and trust it yourself. The installer copies a content-addressed hook into the user Codex directory, updates `ticket-workflow-repos.json`, and preserves other entries in `hooks.json`. To stop using it, remove its PermissionRequest entry. An empty repo list in the JSON file makes it abstain everywhere. Rerun the separate installer and review the command again when upgrading.
