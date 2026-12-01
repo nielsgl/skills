@@ -230,7 +230,7 @@ def review(area, s, c, pr, opt):
     return result
 
 
-def cleanup(state, head, disposable_dirs=()):
+def cleanup(state, head, keep=()):
     if not state.get("managed"):
         return "Checkout retained for its host"
     path = Path(state["worktree"]).resolve()
@@ -245,15 +245,15 @@ def cleanup(state, head, disposable_dirs=()):
     if git("-C", str(path), "rev-parse", "HEAD") != head:
         return "Checkout retained: local commits differ from the merged candidate"
     status = subprocess.check_output(["git", "-C", str(path), "status", "--porcelain=v1", "-z",
-                                      "--no-renames", "--untracked-files=normal", "--ignored=matching"])
-    retained = []
-    for record in status.split(b"\0"):
-        if not record:
-            continue
-        name = os.fsdecode(record[3:])
-        if record.startswith(b"!! ") and name.endswith("/") and name[:-1] in disposable_dirs:
-            continue
-        retained.append(name)
+                                      "--no-renames", "--untracked-files=normal", "--ignore-submodules=none"])
+    retained = [os.fsdecode(record[3:]) for record in status.split(b"\0") if record]
+    for name in keep:
+        # Git can report the ignored parent even when the requested child is absent.
+        if os.path.lexists(path / name):
+            matches = git("-C", str(path), "--literal-pathspecs", "status", "--porcelain=v1", "-z",
+                          "--ignored=matching", "--untracked-files=normal", "--no-renames", "--", name)
+            if any(record.startswith("!! ") for record in matches.split("\0")):
+                retained.append(name)
     if retained:
         return "Checkout retained: " + ", ".join(repr(name) for name in retained)
     os.chdir(main)
@@ -304,7 +304,7 @@ def dispatch(entry, args):
         save(shared / "run.json", state)
         if result["outcome"] == "merged":
             try:
-                result["cleanup"] = cleanup(state, result["head"], c["landing"]["disposable_dirs"])
+                result["cleanup"] = cleanup(state, result["head"], c["landing"]["keep"])
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 result["cleanup"] = f"Cleanup incomplete: {exc}"
             save(shared / "run.json", state)

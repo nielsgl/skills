@@ -38,7 +38,7 @@ Set `finish = "land"` only when the owner authorizes merging and closing full ti
 [landing]
 base = "compare"
 resolution_comment = true
-# disposable_dirs = ["node_modules"]
+# keep = [".env.local", "artifacts/manual-evidence"]
 # local_checks = ["make check", "make integration-test"]
 ```
 
@@ -46,6 +46,6 @@ Use `protected` for a verified strict required-check configuration enforced for 
 
 With CI, configure the workflow and required jobs that exercise the PR checkout. Landing requires the successful run to identify the expected PR head and base. With no CI, record complete, non-interactive check commands that can run in a clean ticket worktree. The helper runs local_checks if specified, otherwise every configured fast, native and smoke command. Include a focused check in local_checks only with its test target specified. Setup commands alone cannot qualify a merge. Use resolution_comment when the tracker requires a resolution note.
 
-After a verified merge, cleanup may discard ignored directories listed in `landing.disposable_dirs` in a pack-created checkout. Use exact project-relative paths for reproducible outputs. The default list is empty. Other local changes retain the checkout and appear in the cleanup result.
+After a verified merge, cleanup removes a pack-created checkout at the merged candidate, including its ignored files. Modified or untracked files retain the checkout. To preserve ignored files or directories, list their literal project-relative paths in `landing.keep` (default `[]`). A listed directory also protects ignored contents. The cleanup result names the paths that retained the checkout.
 
 For human-review issues, configure owners as authenticated account logins. A current approving review from an owner qualifies its exact head. To support chat, the operator can install an executable at `~/.config/ticket-workflow/verify-chat-approval`. It receives repository, numeric PR, full SHA and opaque message reference as four arguments. The verifier must read trusted host records, match the owner's identity, and verify that the original reply explicitly approved the displayed PR and revision. On success it prints JSON with approved=true, login, repo, integer pr, head and ref. Pass the reference via `--approval-ref`. Without a trusted verifier use the GitHub route. Pasted replies and agent assertions do not establish ownership.

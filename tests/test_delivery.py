@@ -329,22 +329,33 @@ class WorktreeTest(unittest.TestCase):
         with patch("pack.gh", side_effect=[OSError("response lost"), dict(assignees=[dict(login="me")])]):
             claim("a/b", 4, dict(assignees=[]), "me")
 
-    def test_only_declared_ignored_directories_are_disposable(self):
-        from pack import ticket_worktree
+    def test_cleanup_of_ignored_outputs_and_kept_paths(self):
+        from pack import config, ticket_worktree
         from delivery import cleanup
         with fixture():
-            head = change(".gitignore", "node_modules/\n.env.local\n")
+            head = change(".gitignore", "node_modules/\nbuild/\n*.private\n")
             path, owned = ticket_worktree(4, "agent/issue-4", head, False, "agent/issue-")
             checkout = Path(path)
             state = dict(worktree=path, ticket_branch="agent/issue-4", branch="trunk", managed=owned)
-            modules = checkout/"node_modules"
-            modules.mkdir()
-            (modules/"dependency").touch()
-            self.assertIn("node_modules", cleanup(state, head))
-            secret = checkout/".env.local"
-            secret.touch()
-            self.assertIn(".env.local", cleanup(state, head, ["node_modules"]))
-            self.assertTrue(secret.exists())
-            secret.unlink()
-            self.assertIn("Removed", cleanup(state, head, ["node_modules"]))
+            for name in ("node_modules/dependency", "build/binary", "notes/result.private"):
+                target = checkout/name
+                target.parent.mkdir()
+                target.touch()
+            for name in ("build", "build/binary", "notes", "notes/result.private"):
+                with self.subTest(keep=name):
+                    self.assertIn(repr(name), cleanup(state, head, [name]))
+                    self.assertTrue(checkout.exists())
+            self.assertIn("host", cleanup(dict(state, managed=False), head))
+            scratch = checkout/"scratch"
+            scratch.touch()
+            options = config(BASIC + '\n[landing]\nkeep = ["build/missing"]')
+            retained = cleanup(state, head, options["landing"]["keep"])
+            self.assertIn("scratch", retained)
+            self.assertNotIn("build/missing", retained)
+            scratch.unlink()
+            (checkout/"product").write_text("local edits")
+            self.assertIn("product", cleanup(state, head))
+            git("-C", path, "restore", "product")
+            self.assertEqual(config(BASIC)["landing"]["keep"], [])
+            self.assertIn("Removed", cleanup(state, head))
             self.assertFalse(checkout.exists())
