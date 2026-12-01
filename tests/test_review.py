@@ -108,6 +108,23 @@ class LevelTest(unittest.TestCase):
         self.assertEqual(result["findings"][0]["level"],"blocker")
 
 class RepairBasisTest(unittest.TestCase):
+    def test_original_input_still_fails_with_a_different_result(self):
+        from delivery import scope_report
+        from test_delivery import FINDING
+        prior = {"broad-1": dict(FINDING, trigger="Add two minutes", consequence="adds two seconds")}
+        finding = dict(FINDING, basis="unfixed", prior_id="broad-1", method="ran",
+                       trigger="  ADD\ttwo\nminutes  ", consequence="adds nothing")
+        for overrides, verdict in [({}, "changes_required"), ({"prior_id": "missing"}, "approve"),
+                                   ({"method": "traced"}, "approve"), ({"trigger": "Add ten minutes"}, "approve")]:
+            with self.subTest(overrides=overrides):
+                report = {"findings": [dict(finding, **overrides)]}
+                scope_report(report, prior, "aaa", "bbb")
+                self.assertEqual(report["verdict"], verdict)
+                if verdict == "changes_required":
+                    result, = report["findings"]
+                    self.assertEqual((result["basis"], result["prior_id"], result["consequence"]),
+                                     ("unfixed", "broad-1", "adds nothing"))
+
     def test_timer_variants_and_same_input_regression(self):
         from delivery import scope_report, combine_reports
         from test_delivery import FINDING

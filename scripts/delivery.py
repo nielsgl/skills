@@ -222,8 +222,8 @@ def scope_report(report, prior, base, head):
     noted = 0
     for f in report["findings"]:
         previous = prior.get(f.get("prior_id"))
-        same = previous and f["trigger"].strip() == previous["trigger"].strip() and f["consequence"].strip() == previous["consequence"].strip()
-        unfixed = f.get("basis") == "unfixed" and same and f["method"] == "ran"
+        unfixed = (f.get("basis") == "unfixed" and f["method"] == "ran" and previous is not None
+                   and f["trigger"].casefold().split() == previous["trigger"].casefold().split())
         regression = (f.get("basis") == "regression" and f["method"] == "ran"
                       and run_matches(f.get("base_run", ""), base, f["trigger"])
                       and run_matches(f.get("head_run", ""), head, f["trigger"]))
