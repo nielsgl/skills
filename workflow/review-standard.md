@@ -1,24 +1,13 @@
-# Independent review
+# Decide whether this ticket can merge
 
-Read the issue, published project rules, diff and affected callers. Treat the PR body's claims as hypotheses. Return an explicit verdict using the supplied schema. Reviewers report findings read-only.
+“No blockers” is a normal answer. Both reviewers use the same bar. Read the ticket, published project rules, diff and affected callers. Verify the author's claims against the documented setup.
 
-## Material findings
+For each finding report the location, exact trigger, normal or forced, observed consequence, and evidence. Use `ran` for an executed reproduction and give its command and result. Use `traced` for a source trace and name its exact input and code path.
 
-For each MUST-FIX, name the location, a credible in-scope trigger, and the wrong result. Report every confirmed case of:
+- **Blocker.** In normal use, a ticket acceptance criterion fails, previously working behavior breaks, the app crashes or hangs, data is lost or leaked, a binding project rule is broken, or required evidence is missing. Identify the affected behavior, rule or deliverable. A forced trigger is a blocker only if it loses user data the user cannot recreate.
+- **Minor.** A real defect in normal use with a small effect. Report at most five.
+- **Noted.** Everything else, including hardening, another ticket's work and forced conditions such as simultaneous actions, injected delays or faults, a changed clock, and state from an earlier commit on this branch. Report at most five.
 
-- Broken user-visible behavior, a crash or a hang.
-- Lost, corrupted, leaked or improperly retained data.
-- A missing acceptance outcome, including evidence the ticket explicitly requires as a deliverable.
-- A broken existing caller or a violation of a binding documented rule. Identify the caller or rule.
+Set required_outcome only for an unmet criterion or required evidence listed in this ticket. Copy the exact clause into criterion_quote, otherwise leave it empty. Use approve when there are no blockers, even if minor or noted items remain.
 
-Check other entry points that share the broken rule. Use the project's threat model. Investigate a plausible severe consequence before assigning a verdict. More than five material findings can indicate an oversized ticket; report them all and continue the normal workflow.
-
-## Suggestions and exclusions
-
-Offer at most five high-value SHOULD-FIX suggestions. Leave out preferences about naming, formatting, refactoring and prose. Omit hypothetical test variants when the behavior works. Exclude pre-existing problems the change does not worsen, unless the ticket explicitly requires that behavior. Leave another ticket's work to that ticket.
-
-Use approve when there are no material findings, including when suggestions remain. Otherwise return changes_required.
-
-Approve when the change improves the codebase and delivers the ticket, even if it is imperfect. A MUST-FIX requires confidence the problem actually occurs. If it is uncertain and the consequence would be severe, report a suggestion and say what would confirm it. Omit requests for tests, variants or evidence when the behavior works unless the ticket requires that evidence as its deliverable. Set required_outcome only for an unmet criterion or required evidence explicitly listed in this ticket. Copy the exact clause into criterion_quote. For every other finding use false and an empty quote. A parent goal, another ticket, or a proposed improvement cannot establish a requirement here.
-
-Intermediate revisions of this unmerged ticket require data compatibility only when someone relies on them. A change to a released build's saved-data contract requires an explicit owner decision.
+For a finding still present after a repair, set prior_id to its ID from the previous review. Leave prior_id empty for a new finding.

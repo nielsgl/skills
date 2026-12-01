@@ -26,8 +26,8 @@ class LandingTest(unittest.TestCase):
         self.pr = dict(number=9,url="pr",state="OPEN",isDraft=False,isCrossRepository=False,baseRefName="trunk",
                        headRefOid=self.head, closingIssuesReferences=[dict(number=4,url="https://github.com/a/b/issues/4")])
         self.issue = dict(state="open", labels=[], issue_dependencies_summary={"blocked_by":0})
-        self.proof = dict(self.s, pr=9, head=self.head, reviewed_head=self.base, checked_head=self.head,
-                          next="done", change_size="1 file changed")
+        self.proof = dict(self.s, pr=9, head=self.head, reviewed_head=self.head, checked_head=self.head,
+                          next="done", history=[dict(stage="broad", head=self.head, reviewers={"codex":{}})], change_size="0 files changed")
         save(self.area/"review.json", self.proof)
         self.tips = [self.base,self.base]
         self.comments = []
@@ -220,3 +220,17 @@ class LandingTest(unittest.TestCase):
         self.assertIn("retained", delete_remote_branch(remote, "ticket", self.base))
         self.assertEqual(delete_remote_branch(remote, "ticket", self.head), "deleted")
         self.assertEqual(delete_remote_branch(remote, "ticket", self.head), "already absent")
+
+    def test_both_finish_modes_enforce_reviewed_head_and_blocker_handoff(self):
+        from finish import finish
+        for mode in ("pr", "land"):
+            def invoke():
+                if mode == "land":
+                    return self.invoke()
+                return finish(self.area,self.s,self.c,self.pr,self.opt)
+            save(self.area/"review.json",dict(self.proof,reviewed_head=self.base))
+            with self.assertRaisesRegex(ValueError,"last review"):
+                invoke()
+            save(self.area/"review.json",dict(self.proof,remaining_blockers=True))
+            self.assertEqual(invoke()["outcome"],"waiting_for_human")
+            self.assertEqual(self.merge_calls,0)

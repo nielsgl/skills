@@ -3,9 +3,9 @@ import test_config
 from delivery import assess, legacy_approval, validate
 class ReviewTest(unittest.TestCase):
     def test_verdict(self):
-        valid = dict(verdict="approve", must_fix=[], should_fix=[])
+        valid = dict(verdict="approve", findings=[])
         self.assertEqual(validate(valid), valid)
-        for value in ("LGTM", dict(valid, verdict="changes_required"), dict(valid, must_fix=[{}])):
+        for value in ("LGTM", dict(valid, verdict="changes_required"), dict(valid, findings=[{}])):
             with self.assertRaises(ValueError):
                 validate(value)
     def test_compatibility(self):
@@ -64,3 +64,18 @@ class CriterionTest(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             assess({"item":finding},path,dict(repo="a/b", issue=3))
+
+class LevelTest(unittest.TestCase):
+    def test_forced_trigger_and_caps(self):
+        from test_delivery import FINDING
+        for level,loss,valid in [("blocker",False,False),("blocker",True,True),("minor",False,False),("noted",False,True)]:
+            f=dict(FINDING, level=level, trigger_type="forced", irrecoverable_data_loss=loss)
+            report=dict(verdict="changes_required" if level=="blocker" else "approve",findings=[f])
+            if valid:
+                self.assertEqual(validate(report),report)
+            else:
+                with self.assertRaises(ValueError):
+                    validate(report)
+        for level in ("minor","noted"):
+            with self.assertRaises(ValueError):
+                validate(dict(verdict="approve", findings=[dict(FINDING,level=level)]*6))

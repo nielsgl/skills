@@ -99,58 +99,78 @@ class RepairScopeTest(unittest.TestCase):
             self.assertNotIn("unrelated-upstream-only", scope)
 
 
-OK = dict(report=dict(verdict="approve", must_fix=[], should_fix=["optional"]))
-BUG = dict(report=dict(verdict="changes_required", must_fix=[
-    dict(required_outcome=False, location="product", trigger="open", consequence="wrong output")], should_fix=[]))
+OK = dict(report=dict(verdict="approve", findings=[]))
+FINDING = dict(level="blocker", method="traced", trigger_type="normal", evidence="product:1 returns wrong value",
+               required_outcome=False, criterion_quote="", irrecoverable_data_loss=False, prior_id="",
+               location="product:1", trigger="open", consequence="wrong output")
+BUG = dict(report=dict(verdict="changes_required", findings=[FINDING]))
 
 
 class ReviewSequenceTest(unittest.TestCase):
-    def test_paths(self):
-        for case in ("clean", "dismissed", "excluded", "repair", "normal", "mechanism", "docs", "unavailable"):
+    def test_scoped_looks_and_dispositions(self):
+        from pack import config, save
+        from left_open import review_summary
+        for case in ("noted", "minor_listed", "minor_fixed", "final_blocker", "unavailable"):
             with self.subTest(case=case), fixture() as area:
-                self.exercise(case, area)
-
-    def exercise(self, case, area):
-        git("switch", "-qc", "ticket")
-        change("guide.md", "Original prose")
-        first = change("product", "candidate")
-        s = dict(repo="a/b", issue=4, branch="trunk", policy=git("rev-parse", "trunk"), revision="pack")
-        from pack import config
-        c = config(BASIC)
-        args = SimpleNamespace(decisions=None, mechanism=None, checks="check passed")
-        pr = dict(number=8, headRefOid=first, body="claims")
-        reports = {"clean":[OK], "dismissed":[BUG], "repair":[BUG, OK],
-                   "normal":[BUG, BUG], "docs":[BUG], "mechanism":[BUG, BUG, BUG], "excluded":[BUG],
-                   "unavailable":[{"error":"timeout"}]}[case]
-        with patch("delivery.gh", return_value={}), patch("delivery.provider", side_effect=reports) as provider:
-            invoke = lambda: review(area, s, c, pr, args)
-            if case == "unavailable":
-                with self.assertRaisesRegex(ValueError, "unavailable"):
-                    invoke()
-                self.assertFalse((area / "review.json").exists())
-                return
-            result = invoke()
-            decisions = area / "choices"
-            while result["next"] in {"after_broad", "after_repair", "settle"}:
-                stage = result["next"]
-                action = "not_confirmed" if case == "dismissed" else "fixed"
-                if case == "excluded":
-                    action = "out_of_scope"
-                if action == "fixed":
-                    pr["headRefOid"] = change("guide.md" if case == "docs" else stage, "repair")
-                choices = {k:dict(action=action, evidence="verified code path", rule="valid state", paths=["restore: revalidates"], exclusion="ticket 5") for k in result["pending"]}
-                decisions.write_text(json.dumps(choices))
-                args.decisions = str(decisions)
-                args.mechanism = "new storage" if case == "mechanism" and stage == "after_repair" else None
-                pr["body"] = "new storage"
-                result = invoke()
-            self.assertEqual(result["next"], "done")
-            self.assertEqual(provider.call_count, len(reports))
-            self.assertEqual(invoke(), result)
-            self.assertEqual(result["checked_head"], pr["headRefOid"])
-            if case in {"normal","mechanism","docs"}:
-                self.assertNotEqual(result["reviewed_head"], result["checked_head"])
-                self.assertIn("file changed", result["change_size"])
+                git("switch","-qc","ticket")
+                head = change("product","candidate")
+                state = dict(repo="a/b",issue=4,revision="pack",policy=git("rev-parse","trunk"),branch="trunk")
+                c = config(BASIC)
+                c["review"]["reviewers"] = ["claude","codex"]
+                opt = SimpleNamespace(decisions=None, checks="tests passed")
+                pr = dict(number=8,headRefOid=head,body="claims")
+                level = case.split("_")[0] if case.startswith(("noted","minor")) else "blocker"
+                report = dict(report=dict(verdict="changes_required" if level=="blocker" else "approve",
+                                          findings=[dict(FINDING, level=level)]))
+                def fake(name,*args):
+                    if name=="claude" and case=="unavailable":
+                        return {"error":"offline"}
+                    if case == "minor_fixed" and name == "claude":
+                        # Independent regression at each step, unlike the repeatedly unfixed blocker.
+                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"])]))
+                    return report if name=="claude" else OK
+                with patch("delivery.provider",side_effect=fake) as provider, patch("delivery.gh",return_value={}):
+                    def invoke():
+                        return review(area,state,c,pr,opt)
+                    if case=="unavailable":
+                        with self.assertRaisesRegex(ValueError,"Required reviewer unavailable"):
+                            invoke()
+                        continue
+                    result=invoke()
+                    if case=="noted":
+                        self.assertEqual(result["next"], "done")
+                        self.assertEqual(result["reviewed_head"],head)
+                    elif case=="minor_listed":
+                        opt.decisions=area/"choices"
+                        save(opt.decisions,{next(iter(result["pending"])):dict(action="listed",evidence="larger than a small fix")})
+                        self.assertEqual(invoke()["next"],"done")
+                    else:
+                        opt.decisions=area/"choices"
+                        for stage in ("check1","check2"):
+                            save(opt.decisions,{next(iter(result["pending"])):dict(action="fixed",evidence="tests passed",rule="valid output",paths=["caller"])})
+                            pr["headRefOid"]=change("guide.md",stage)
+                            result=invoke()
+                            self.assertEqual(result["look"],stage)
+                        final_head=pr["headRefOid"]
+                        pr["headRefOid"]=change("product","post-check edit")
+                        save(opt.decisions,{next(iter(result["pending"])):dict(action="remaining" if level=="blocker" else "listed", evidence="final check")})
+                        with self.assertRaisesRegex(ValueError,"final check"):
+                            invoke()
+                        pr["headRefOid"]=final_head
+                        action="remaining" if level=="blocker" else "listed"
+                        save(opt.decisions,{next(iter(result["pending"])):dict(action=action,evidence="final check")})
+                        result=invoke()
+                        self.assertEqual(bool(result.get("remaining_blockers")),level=="blocker")
+                        self.assertEqual(result["reviewed_head"],final_head)
+                    prompts=[call.args[1] for call in provider.call_args_list]
+                    self.assertEqual(prompts[::2],prompts[1::2])
+                    lines,counts=review_summary(area,8,None)
+                    self.assertTrue(any(f"[{level}]" in line for line in lines))
+                    if case in {"minor_fixed","final_blocker"}:
+                        self.assertEqual(counts["fixed"][level],2 if case=="minor_fixed" else 0)
+                        self.assertEqual(len(prompts),6)
+                    else:
+                        self.assertEqual(len(prompts),2)
 
 class LateFixTest(unittest.TestCase):
     def test_qualification_after_change(self):
@@ -163,11 +183,12 @@ class LateFixTest(unittest.TestCase):
                 state = dict(repo="a/b", issue=4, branch="trunk", policy=git("rev-parse", "trunk"), revision="pack")
                 c = config(BASIC)
                 c["review"]["reviewers"].append("codex")
-                args = SimpleNamespace(decisions=None, mechanism=None, checks="check passed")
-                save(area/"review.json", dict(pr=8, head=reviewed, next="done", pending={}))
+                args = SimpleNamespace(decisions=None, checks="check passed")
+                save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed, look="broad", next="done", pending={}))
                 if case in ("main", "fix_passes"):
                     save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed,
-                         next="after_broad", pending={"original":BUG["report"]["must_fix"][0]}))
+                         look="broad", next="triage", pending={"original":FINDING},
+                         history=[dict(stage="broad",head=reviewed,reviewers={"claude":OK})]))
                     args.decisions = str(area/"declined")
                     save(Path(args.decisions), {"original":dict(action="not_confirmed", evidence="traced the caller")})
                 if case in ("main", "conflict", "topic"):
@@ -192,7 +213,7 @@ class LateFixTest(unittest.TestCase):
                 else:
                     change("ci", "late change")
                 pr["headRefOid"] = git("rev-parse", "HEAD")
-                responses = [BUG] if case.startswith("fix") else [OK]
+                responses = [BUG, OK] if case.startswith("fix") else [OK, OK]
                 with patch("delivery.gh", return_value={}), patch("delivery.provider", side_effect=responses) as runner:
                     def invoke():
                         return review(area, state, c, pr, args)
@@ -202,22 +223,22 @@ class LateFixTest(unittest.TestCase):
                     if case == "main":
                         self.assertEqual(first["change_size"], "0 files changed")
                         runner.assert_not_called()
+                        from finish import qualifying_review
+                        self.assertEqual(qualifying_review(area,state,pr)["reviewed_head"],reviewed)
                         self.assertEqual(first["next"], "done")
                     elif case in ("topic", "conflict"):
                         prompt = runner.call_args.args[1]
                         self.assertIn("manual resolution" if case == "conflict" else "branch addition", prompt)
-                        self.assertEqual(runner.call_count, 1)
+                        self.assertEqual(runner.call_count, 2)
                     else:
-                        self.assertEqual(first["next"], "settle")
+                        self.assertEqual(first["look"], "late")
+                        key = next(iter(first["pending"]))
                         decisions = area/"choices"
-                        decisions.write_text(json.dumps({"claude-1":dict(action="fixed", evidence="regression check", rule="valid state", paths=["caller passes"])}))
-                        args.decisions = str(decisions)
-                        pr["headRefOid"] = change("ci", "corrected")
-                        final = invoke()
-                        self.assertEqual([call.args[0] for call in runner.call_args_list], ["claude"])
-                        self.assertEqual(final["next"], "done")
-                        self.assertEqual(final["checked_head"], pr["headRefOid"])
-
+                        save(decisions,{key:dict(action="remaining", evidence="reproduced")})
+                        args.decisions=str(decisions)
+                        final=invoke()
+                        self.assertTrue(final["remaining_blockers"])
+                        self.assertEqual(final["reviewed_head"], pr["headRefOid"])
 
 class TakeoverTest(unittest.TestCase):
     def test_transfer_and_resume_pinned_review(self):

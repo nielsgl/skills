@@ -33,7 +33,7 @@ class NoCiTest(unittest.TestCase):
             area = Path(temp)
             s = dict(repo="a/b", policy="base", revision="pack")
             pr = dict(number=1, headRefOid="sha", url="pr")
-            save(area/"review.json", dict(s, pr=1, head="sha", reviewed_head="sha", checked_head="sha", change_size="0 files changed", next="done"))
+            save(area/"review.json", dict(s, pr=1, head="sha", reviewed_head="sha", checked_head="sha", history=[dict(head="sha",reviewers={"claude":{}})], change_size="0 files changed", next="done"))
             for status, labels, head, expected in [
                 ("open", [], "sha", "ready_pr"), ("open", ["human"], "sha", "waiting_for_human"),
                 ("closed", [], "sha", None), ("open", [], "other", None)

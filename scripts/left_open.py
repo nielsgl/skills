@@ -12,36 +12,47 @@ def line(value):
     return " ".join(value.split()).replace("<!--", "&lt;!--")
 
 
-def items(area, pr, filename):
+def review_summary(area, pr, filename):
     cache = area / f"not-fixed-{pr}.json"
     source = Path(filename) if filename else cache
     suggestions = read(source) if filename or source.exists() else []
     need(isinstance(suggestions, list), "--not-fixed expects a JSON array")
     result = []
+    counts = dict(fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
     for item in suggestions:
         need(isinstance(item, dict), "Each suggestion needs a reason")
-        result.append(f"{line(item.get('suggestion'))} — {line(item.get('reason'))}")
+        level = item.get("level", "noted")
+        need(level == "noted", "Record reviewer findings through their dispositions")
+        result.append(f"[{level}] {line(item.get('suggestion'))} — {line(item.get('reason'))}")
     if filename:
         save(cache, suggestions)
     review = area / "review.json"
     if review.exists():
         record = read(review)
         need(record["pr"] == pr, "Review belongs to another PR")
+        final = {}
         for stage in record.get("history", []):
             if stage["stage"] != "disposition":
                 continue
             for key, d in stage["decisions"].items():
-                if d["action"] == "fixed":
-                    continue
-                finding = stage["findings"][key]
-                suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
-                detail = f"{line(suggestion)} — {line(d['evidence'])}"
-                if d.get("covering_issue"):
-                    detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
-                elif d.get("exclusion"):
-                    detail += f" ({line(d['exclusion'])})"
-                result.append(detail)
-    return list(dict.fromkeys(result))
+                final[key] = (stage["findings"][key], d)
+        for finding, d in final.values():
+            level = finding.get("level", "blocker")
+            if d["action"] == "fixed":
+                counts["fixed"][level] += 1
+                continue
+            suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
+            detail = f"{line(suggestion)} — {line(d['evidence'])}"
+            if d.get("covering_issue"):
+                detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
+            elif d.get("exclusion"):
+                detail += f" ({line(d['exclusion'])})"
+            result.append(f"[{level}] {detail}")
+    lines = list(dict.fromkeys(result))
+    for entry in lines:
+        level = entry.split("]", 1)[0][1:]
+        counts["listed"][level] += 1
+    return lines, counts
 
 
 def comments(repo, issue):

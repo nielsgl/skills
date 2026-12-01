@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from test_delivery import fixture
 from pack import save
-from left_open import items, publish, reconcile_parent
+from left_open import review_summary, publish, reconcile_parent
 
 
 class TrackerTest(TestCase):
@@ -14,8 +14,9 @@ class TrackerTest(TestCase):
             finding = dict(trigger="Timer expires", consequence="No sound", criterion_quote="Show elapsed time")
             save(area/"review.json",dict(pr=17,history=[dict(stage="disposition",decisions=decisions,findings={"r-1":finding})]))
             save(area/"suggestions", [dict(suggestion="Add another font",reason="Current type meets the design")])
-            result = items(area,17,area/"suggestions")
-            self.assertEqual(items(area,17,None), result)
+            result, counts = review_summary(area,17,area/"suggestions")
+            self.assertEqual(counts["listed"], {"blocker":1,"minor":0,"noted":1})
+            self.assertEqual(review_summary(area,17,None), (result, counts))
             self.assertEqual(len(result),2)
             self.assertIn("Show elapsed time",result[1])
             self.assertIn("#4",result[1])

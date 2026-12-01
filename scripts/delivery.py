@@ -9,16 +9,16 @@ import subprocess
 import tempfile
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
-FINDING = {"type": "object", "additionalProperties": False,
-           "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence", "criterion_quote")},
-           "required": ["location", "trigger", "consequence"]}
-FINDING["properties"]["required_outcome"] = {"type": "boolean"}
-FINDING["required"].extend(["required_outcome", "criterion_quote"])
-SCHEMA = {"type": "object", "additionalProperties": False,
-          "properties": {"verdict": {"enum": ["approve", "changes_required"], "type": "string"},
-                         "must_fix": {"type": "array", "items": FINDING},
-                         "should_fix": {"type": "array", "items": {"type": "string"}}},
-          "required": ["verdict", "must_fix", "should_fix"]}
+LEVELS = ("blocker", "minor", "noted")
+FIELDS = {k: {"type":"string"} for k in ("location","trigger","consequence","evidence","criterion_quote","prior_id")}
+for key, choices in {"level":LEVELS, "trigger_type":["normal","forced"], "method":["ran","traced"]}.items():
+    FIELDS[key] = {"type":"string", "enum":list(choices)}
+FIELDS["required_outcome"] = {"type":"boolean"}
+FIELDS["irrecoverable_data_loss"] = {"type":"boolean"}
+FINDING = {"type":"object","additionalProperties":False,"properties":FIELDS,"required":list(FIELDS)}
+SCHEMA = {"type":"object","additionalProperties":False,
+          "properties":{"verdict":{"type":"string","enum":["approve","changes_required"]},
+                        "findings":{"type":"array","items":FINDING}}, "required":["verdict","findings"]}
 
 
 def legacy_approval(text):
@@ -27,15 +27,25 @@ def legacy_approval(text):
 
 def validate(report):
     need(type(report) is dict and set(report) == set(SCHEMA["required"]), "Malformed review report")
-    must, should = report["must_fix"], report["should_fix"]
-    need(type(must) is list and type(should) is list and all(type(item) is str for item in should),
-         "Invalid findings")
-    for item in must:
-        need(type(item) is dict and set(item) == set(FINDING["required"]) and
-             type(item["required_outcome"]) is bool and type(item["criterion_quote"]) is str and
-             bool(item["criterion_quote"].strip()) == item["required_outcome"] and
-             all(isinstance(item[k], str) and item[k].strip() for k in ("location", "trigger", "consequence")), "Incomplete material finding")
-    need(report["verdict"] == ("changes_required" if must else "approve"), "Contradictory verdict")
+    findings = report["findings"]
+    need(isinstance(findings, list), "Expected a findings list")
+    for item in findings:
+        need(isinstance(item, dict) and set(item) == set(FIELDS), "Incomplete finding")
+        for key, spec in FIELDS.items():
+            value = item[key]
+            if spec["type"] == "boolean":
+                need(type(value) is bool, f"Expected a boolean for {key}")
+            else:
+                need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id"})
+                     and value in spec.get("enum", [value]), f"Invalid {key}")
+        need(bool(item["criterion_quote"].strip()) == item["required_outcome"], "Quote required outcomes")
+        if item["trigger_type"] == "forced":
+            need(item["level"] == ("blocker" if item["irrecoverable_data_loss"] else "noted"),
+                 "Forced triggers are noted unless user data is irrecoverable")
+    for level in ("minor","noted"):
+        need(sum(f["level"] == level for f in findings) <= 5, f"Too many {level} findings")
+    blockers = any(f["level"] == "blocker" for f in findings)
+    need(report["verdict"] == ("changes_required" if blockers else "approve"), "Contradictory verdict")
     return report
 
 
@@ -105,20 +115,18 @@ def repair_diff(start, head, upstream):
     return "\n".join(filter(None, patches))
 
 
-def tests_or_prose(start, head):
-    paths = git("diff", "--name-only", "-z", "--no-renames", start, head).strip("\0").split("\0")
-    for name in paths:
-        path = Path(name)
-        test_path = any(part.lower() in {"test", "tests", "__tests__"} or part.endswith("Tests")
-                        for part in path.parts[:-1]) or re.search(r"(^test_|[._](test|spec)\.)", path.name)
-        if not test_path and path.suffix.lower() not in {".md", ".rst"}:
+def integration_only(start, head, upstream):
+    """Every commit after review must be a plain integration of the published base."""
+    commits = git("rev-list", "--first-parent", f"{start}..{head}").splitlines()
+    for commit in commits:
+        parents = git("show", "-s", "--format=%P", commit).split()
+        if len(parents) != 2 or git("merge-base", parents[1], upstream) != parents[1]:
             return False
-    return True
+    return bool(commits) and not repair_diff(start, head, upstream)
 
 
-def qualify(path, result, reviewed, change_size=None):
-    result.update(next="done", reviewed_head=reviewed, checked_head=result["head"],
-                  change_size=change_size or git("diff", "--shortstat", reviewed, result["head"]) or "0 files changed")
+def qualify(path, result):
+    result.update(next="done", checked_head=result["head"], change_size="0 files changed")
     save(path, result)
     return result
 
@@ -149,9 +157,13 @@ def assess(ids, filename, state=None):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
-        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope"} and
+        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope", "listed", "remaining"} and
              isinstance(record.get("evidence"), str) and record["evidence"].strip(), "Explain each disposition")
+        level = ids[key].get("level", "blocker")
+        need(record["action"] != "listed" or level != "blocker", "Confirm or decline each blocker")
+        need(record["action"] != "remaining" or level == "blocker", "Only blockers can require handoff")
         if record["action"] == "fixed":
+            need(level != "noted", "Noted findings must be listed")
             need(isinstance(record.get("rule"), str) and record["rule"].strip()
                  and isinstance(record.get("paths"), list) and record["paths"]
                  and all(isinstance(p, str) and p.strip() for p in record["paths"]),
@@ -170,97 +182,104 @@ def assess(ids, filename, state=None):
     return decisions
 
 
+def combine_reports(stage, reports, prior):
+    """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
+    def signature(f):
+        return tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
+    known = {signature(f): key for key, f in prior.items()}
+    combined = {}
+    for name, response in reports.items():
+        for i, finding in enumerate(response.get("report", {}).get("findings", []), 1):
+            key = finding.get("prior_id")
+            if key not in prior:
+                key = known.get(signature(finding), f"{stage}-{name}-{i}")
+            known[signature(finding)] = key
+            if key not in combined or LEVELS.index(finding["level"]) < LEVELS.index(combined[key]["level"]):
+                combined[key] = finding
+    return combined
+
+
 def review(area, s, c, pr, opt):
     path = area / "review.json"
     old = read(path) if path.exists() else {}
     head = pr["headRefOid"]
     need(not old or old["pr"] == pr["number"], "Existing review belongs to another PR")
-    stage = old.get("next", "broad")
-    if stage == "done" and head == old["head"]:
+    changed = bool(old and head != old["head"])
+    if old and not changed and (old["next"] == "done" or opt.decisions is None):
         return old
-    if opt.decisions is None and old.get("head") == head and old.get("pending"):
-        return old
-    decisions = assess(old.get("pending", {}), opt.decisions, s)
-    fixed = any(r["action"] == "fixed" for r in decisions.values())
-    mechanism = getattr(opt, "mechanism", None)
-    if mechanism:
-        need(stage == "after_repair" and fixed and mechanism.strip() and mechanism in pr["body"],
-             "Describe the new mechanism in the PR and use --mechanism after the repair check")
+    pending = old.get("pending", {})
+    decisions = assess(pending, opt.decisions, s)
+    fixed = any(d["action"] == "fixed" for d in decisions.values())
+    remaining = any(d["action"] == "remaining" for d in decisions.values())
+    final = old.get("look") in {"check2", "late"}
+    need(not fixed or (changed and not final), "A fix needs a changed commit before the final check")
+    need(not remaining or final, "Fix confirmed blockers before the final check")
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
                   pr=pr["number"], head=head, pending={})
     history = result.setdefault("history", [])
-    late_change = stage == "done"
-    if late_change:
-        stage = "late"
-    elif old:
-        need(not fixed or old["head"] != head, "Fixed findings need a changed head")
-        if fixed:
-            need(getattr(opt, "checks", "").strip(), "Record affected checks run on the final head via --checks")
-            need(git("merge-base", old["head"], head) == old["head"], "Reviewed history was rewritten")
-        history.append(dict(stage="disposition", head=head, findings=old["pending"], decisions=decisions, checks=getattr(opt,"checks","")))
-        if not fixed and head != old["head"]:
-            late_change = True
-            stage = "late"
-        elif fixed and stage == "after_broad" and not tests_or_prose(old["head"], head):
-            stage = "repair"
-        elif mechanism:
-            stage = "mechanism"
-        else:
-            return qualify(path, result, old["reviewed_head"])
+    if decisions:
+        history.append(dict(stage="disposition", head=head, findings=pending, decisions=decisions))
+    if remaining:
+        result["remaining_blockers"] = True
+    if old and not changed:
+        return qualify(path, result)
     upstream = f"refs/remotes/origin/{s['branch']}"
     git("fetch", "--quiet", "origin", f"+refs/heads/{s['branch']}:{upstream}")
-    context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
-    if stage == "broad":
-        base = git("merge-base", head, f"refs/remotes/origin/{s['branch']}")
-        diff = git("diff", "--no-ext-diff", base, head)
-    else:
+    upstream = git("rev-parse", upstream)
+    if old:
         base = old["head"]
         diff = repair_diff(base, head, upstream)
-        if late_change and not diff:
-            history.append(dict(stage="carry_forward", base=base, head=head, reason="No ticket delta"))
-            return qualify(path, result, old.get("reviewed_head", old["head"]), old.get("change_size", "0 files changed"))
+        if not diff and integration_only(base, head, upstream):
+            need(not fixed, "An upstream-only integration is not a ticket fix")
+            result["carry_base"] = upstream
+            history.append(dict(stage="carry_forward", base=base, head=head))
+            return qualify(path, result)
+        need(not final, "No ticket edits after the final check")
+        if fixed:
+            need(getattr(opt, "checks", "").strip(), "Record affected checks via --checks")
+            stage = "check1" if old["look"] == "broad" else "check2"
+        else:
+            stage = "late"
+    else:
+        stage = "broad"
+        base = git("merge-base", head, upstream)
+        diff = git("diff", "--no-ext-diff", base, head)
+    context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
         if rules:
             standard += "\n" + git("show", f"{s['policy']}:{rules}")
-    scope = {
-        "broad": "Review all material defects.",
-        "repair": "Only report a listed finding left unfixed or a problem introduced by the repair, including "
-                  "its callers. A missing path that reaches the broken rule and still fails counts as unfixed. "
-                  "Report nothing else.",
-        "mechanism": f"Check only the new mechanism ({mechanism}) and direct regressions.",
-        "late": "Check only the later change and its direct effects.",
-    }[stage]
+    scope = ("Decide whether this ticket can merge." if stage == "broad" else
+             "Inspect only the delta since the previous review. Report only a finding left unfixed "
+             "or a direct regression caused by this delta. Apply the same levels.")
     prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
-              f"Prior findings: {json.dumps(old.get('pending', {}))}\nDispositions: {json.dumps(decisions)}\n"
+              f"Prior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
-    names = [required] if stage in {"mechanism", "late"} else c["review"]["reviewers"]
+    names = c["review"]["reviewers"]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
-        futures = {}
-        for name in names:
-            role = "Trace promised behavior from entry point through real boundaries."
-            if name == required:
-                role = "Hunt material defects and regressions." + (" " + role if len(names) == 1 else "")
-            futures[name] = pool.submit(provider, name, prompt + (role if stage == "broad" else ""), c["review"]["timeout"], c["review"][name])
+        futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name]) for name in names}
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
-        for finding in response.get("report", {}).get("must_fix", []):
+        for finding in response.get("report", {}).get("findings", []):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
                 finding["required_outcome"] = False
         response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
-    pending = {f"{name}-{i}": item for name, response in reports.items()
-               for i, item in enumerate(response.get("report", {}).get("must_fix", []), 1)}
+    pending = combine_reports(stage, reports, pending)
     history.append(dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports))
-    result.update(pending=pending, reviewed_head=head, next={"broad":"after_broad", "repair":"after_repair",
-                                                          "mechanism":"settle", "late":"settle"}[stage])
-    result.pop("checked_head", None)
-    result.pop("change_size", None)
-    if not pending:
-        return qualify(path, result, head)
+    result.update(pending={}, reviewed_head=head, look=stage, next="triage")
+    for field in ("checked_head", "carry_base", "change_size"):
+        result.pop(field, None)
+    noted = {k:f for k,f in pending.items() if f["level"] == "noted"}
+    if noted:
+        history.append(dict(stage="disposition", head=head, findings=noted,
+                            decisions={k:dict(action="listed", evidence=f"{f['trigger_type']} trigger, {f['method']}: {f['evidence']}") for k,f in noted.items()}))
+    result["pending"] = {k:f for k,f in pending.items() if k not in noted}
+    if not result["pending"]:
+        return qualify(path, result)
     save(path, result)
     return result
 
@@ -307,7 +326,6 @@ def dispatch(entry, args):
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
-    parser.add_argument("--mechanism", help="new mechanism introduced after the repair check")
     parser.add_argument("--checks", default="", help="affected checks run on this repair head")
     opt = parser.parse_args(args)
     shared = storage() / str(opt.issue)
@@ -320,8 +338,8 @@ def dispatch(entry, args):
              "Use the dedicated ticket worktree returned by begin")
         if entry == "review":
             return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
-        from left_open import items, publish
-        opt.left_open = items(area, opt.pr, opt.not_fixed)
+        from left_open import review_summary, publish
+        opt.left_open, counts = review_summary(area, opt.pr, opt.not_fixed)
         if entry == "land" or c["finish"] == "land" and not opt.partial:
             from landing import land
             need(c["finish"] == "land" and not opt.partial, "Landing requires finish=land and a complete ticket")
@@ -338,6 +356,8 @@ def dispatch(entry, args):
             issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
             publish(state, issue.get("parent_issue_url"), opt.pr, result["pr"], opt.left_open)
         state["reported_open"] = bool(opt.left_open)
+        result["review_counts"] = counts
+        result["not_fixed"] = opt.left_open
         state["last_finish"] = dict(result, number=opt.pr, partial=opt.partial)
         if result["outcome"] == "waiting_for_human" and c["finish"] == "land":
             save(shared / "run.json", state)

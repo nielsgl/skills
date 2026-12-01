@@ -6,7 +6,7 @@ import sys
 from urllib.parse import quote
 
 from delivery import pr_info
-from finish import ci_status, qualifying_review
+from finish import ci_status, qualifying_review, blocker_handoff
 from pack import git, gh, need, read, run, save
 
 
@@ -144,6 +144,8 @@ def land(area, s, c, opt):
         return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
+    if review.get("remaining_blockers"):
+        return blocker_handoff(review, pr)
     head = pr["headRefOid"]
     check_policy(s, c)
     waiting = dict(outcome="waiting_for_human", pr=pr["url"], head=head)

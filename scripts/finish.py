@@ -33,11 +33,25 @@ def qualifying_review(area, state, pr):
     need(result["pr"] == pr["number"] and result["repo"] == state["repo"] and result["head"] == pr["headRefOid"]
          and result["revision"] == state["revision"] and result["policy"] == state["policy"]
          and result.get("checked_head") == pr["headRefOid"] and result["next"] == "done", "Current PR head lacks a completed qualifying review")
+    from delivery import integration_only
+    seen = result.get("reviewed_head")
+    head = pr["headRefOid"]
+    last = next((entry for entry in reversed(result.get("history", [])) if "reviewers" in entry), {})
+    need(seen and last.get("head") == seen and (seen == head or (result.get("carry_base") and integration_only(seen, head, result["carry_base"]))),
+         "Final commit was not seen by the last review")
     return result
+
+
+def blocker_handoff(review, pr):
+    return dict(outcome="waiting_for_human", reason="Confirmed blocker remains after final check",
+                pr=pr["url"], head=pr["headRefOid"], reviewed_head=review["reviewed_head"],
+                checked_head=review["checked_head"], change_size=review["change_size"])
 
 
 def finish(area, state, c, pr, opt):
     result = qualifying_review(area, state, pr)
+    if result.get("remaining_blockers"):
+        return blocker_handoff(result, pr)
     checks = ci_status(state, c, pr) if c["ci"]["workflow"] else "unconfigured"
     issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
     need(issue["state"] == "open", "Ticket no longer open")
