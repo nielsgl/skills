@@ -114,9 +114,9 @@ def tests_or_prose(start, head):
     return True
 
 
-def qualify(path, result, reviewed):
+def qualify(path, result, reviewed, change_size=None):
     result.update(next="done", reviewed_head=reviewed, checked_head=result["head"],
-                  change_size=git("diff", "--shortstat", reviewed, result["head"]) or "0 files changed")
+                  change_size=change_size or git("diff", "--shortstat", reviewed, result["head"]) or "0 files changed")
     save(path, result)
     return result
 
@@ -161,12 +161,15 @@ def review(area, s, c, pr, opt):
     if late_change:
         stage = "late"
     elif old:
-        need((old["head"] != head) == fixed, "Fixed findings need a changed head; unrelated edits need separate review")
+        need(not fixed or old["head"] != head, "Fixed findings need a changed head")
         if fixed:
             need(getattr(opt, "checks", "").strip(), "Record affected checks run on the final head via --checks")
             need(git("merge-base", old["head"], head) == old["head"], "Reviewed history was rewritten")
         history.append(dict(stage="disposition", head=head, decisions=decisions, checks=getattr(opt,"checks","")))
-        if fixed and stage == "after_broad" and not tests_or_prose(old["head"], head):
+        if not fixed and head != old["head"]:
+            late_change = True
+            stage = "late"
+        elif fixed and stage == "after_broad" and not tests_or_prose(old["head"], head):
             stage = "repair"
         elif mechanism:
             stage = "mechanism"
@@ -183,7 +186,7 @@ def review(area, s, c, pr, opt):
         diff = repair_diff(base, head, upstream)
         if late_change and not diff:
             history.append(dict(stage="carry_forward", base=base, head=head, reason="No ticket delta"))
-            return qualify(path, result, old.get("reviewed_head", old["head"]))
+            return qualify(path, result, old.get("reviewed_head", old["head"]), old.get("change_size", "0 files changed"))
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
         if rules:

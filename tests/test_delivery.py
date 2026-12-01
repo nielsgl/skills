@@ -159,6 +159,11 @@ class LateFixTest(unittest.TestCase):
                 c["review"]["reviewers"].append("codex")
                 args = SimpleNamespace(decisions=None, mechanism=None, checks="check passed")
                 save(area/"review.json", dict(pr=8, head=reviewed, next="done", pending={}))
+                if case in ("main", "fix_passes"):
+                    save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed,
+                         next="after_broad", pending={"original":BUG["report"]["must_fix"][0]}))
+                    args.decisions = str(area/"declined")
+                    save(Path(args.decisions), {"original":dict(action="not_confirmed", evidence="traced the caller")})
                 if case in ("main", "conflict", "topic"):
                     branch = "trunk"
                     if case == "topic":
@@ -186,8 +191,10 @@ class LateFixTest(unittest.TestCase):
                     def invoke():
                         return review(area, state, c, pr, args)
                     first = invoke()
+                    args.decisions = None
                     self.assertEqual(invoke(), first)
                     if case == "main":
+                        self.assertEqual(first["change_size"], "0 files changed")
                         runner.assert_not_called()
                         self.assertEqual(first["next"], "done")
                     elif case in ("topic", "conflict"):

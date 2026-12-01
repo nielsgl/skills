@@ -19,6 +19,6 @@ Offer at most five high-value SHOULD-FIX suggestions. Leave out preferences abou
 
 Use approve when there are no material findings, including when suggestions remain. Otherwise return changes_required.
 
-Approve when the change improves the codebase and delivers the ticket, even if it is imperfect. When confidence in a severe trigger is low, make it a suggestion and say what would confirm it. Omit requests for tests, variants or evidence when the behavior works unless the ticket requires that evidence as its deliverable. Set required_outcome for findings about a missing acceptance outcome or required evidence.
+Approve when the change improves the codebase and delivers the ticket, even if it is imperfect. A MUST-FIX requires confidence the problem actually occurs. If it is uncertain and the consequence would be severe, report a suggestion and say what would confirm it. Omit requests for tests, variants or evidence when the behavior works unless the ticket requires that evidence as its deliverable. Set required_outcome for findings about a missing acceptance outcome or required evidence.
 
 Intermediate revisions of this unmerged ticket require data compatibility only when someone relies on them. A change to a released build's saved-data contract requires an explicit owner decision.
