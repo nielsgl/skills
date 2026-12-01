@@ -25,3 +25,25 @@ class InstallTest(unittest.TestCase):
             unrelated.touch()
             subprocess.run(install + ["--uninstall"] + dest, check=True)
             self.assertEqual(list(second.iterdir()), [unrelated])
+
+    def test_skill_entrypoints_require_linked_installation(self):
+        import os
+        import shutil
+        with tempfile.TemporaryDirectory() as temp:
+            host = Path(temp) / "host skills"
+            subprocess.run([str(ROOT / "scripts/install"), str(host)], check=True)
+            for entry in host.iterdir():
+                copied = Path(temp) / entry.name
+                shutil.copytree(entry, copied)
+                for target, linked in [(entry, True), (copied, False)]:
+                    with self.subTest(target=target):
+                        skill = (target / "SKILL.md").read_text()
+                        check = skill.split("```sh\n", 1)[1].split("\n```", 1)[0]
+                        result = subprocess.run(["sh", "-c", check], cwd=temp, text=True,
+                                                env=dict(os.environ, SKILL_DIR=str(target)), capture_output=True)
+                        if linked:
+                            self.assertEqual(result.returncode, 0)
+                            self.assertEqual(result.stdout.strip(), str(ROOT))
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertEqual(result.stderr.strip(), 'Install with `<pack>/scripts/install`.')

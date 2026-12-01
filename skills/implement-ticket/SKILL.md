@@ -1,9 +1,24 @@
 ---
 name: implement-ticket
 description: Deliver a ready GitHub issue using the published project configuration and the shared ticket workflow.
+disable-model-invocation: true
 ---
 
-From the project's worktree, resolve the installation symlink for this SKILL.md. Use scripts/workflow-config from the checkout two directories above the skill directory. Run `workflow-config begin N` with the requested issue number. Use the stable ticket session identifier for the worker claim. Codex defaults to CODEX_THREAD_ID. On Claude Code pass `--worker "${CLAUDE_SESSION_ID}"` if available; otherwise generate a UUID once and reuse it for this session. If another worker owns the issue, report the existing worktree and worker instead of starting over. Reuse the original pinned revisions on retries.
+First, set `SKILL_DIR` to this invocation's installed skill directory, preserving the host's discovery path before symlink resolution. The default directory is `~/.agents/skills/implement-ticket` for Codex or `~/.claude/skills/implement-ticket` for Claude Code. For a custom installation use its selected entry. Run this check before reading or changing the project. On failure, return the install message and stop.
+
+```sh
+if [ -L "$SKILL_DIR" ] && skill=$(CDPATH= cd -P -- "$SKILL_DIR" && pwd -P); then
+    pack=${skill%/skills/implement-ticket}
+    if [ "$pack" != "$skill" ] && [ -x "$pack/scripts/workflow-config" ]; then
+        printf '%s\n' "$pack"
+        exit 0
+    fi
+fi
+echo 'Install with `<pack>/scripts/install`.' >&2
+exit 1
+```
+
+From the project's worktree, use scripts/workflow-config from the returned pack directory. Run `workflow-config begin N` with the requested issue number. Use the stable ticket session identifier for the worker claim. Codex defaults to CODEX_THREAD_ID. On Claude Code pass `--worker "${CLAUDE_SESSION_ID}"` if available; otherwise generate a UUID once and reuse it for this session. If another worker owns the issue, report the existing worktree and worker instead of starting over. Reuse the original pinned revisions on retries.
 
 When the owner requests a transfer or the coordinator has observed the old thread fail, use the installed `workflow-config begin N --takeover --worker NEW`. A coordinator must also pass `--from-worker OLD` with the worker it observed fail, so a delayed retry cannot displace its replacement. A quiet thread or an active-claim error alone does not authorize takeover. Resume the existing ticket worktree and review stage using the newly returned pack path. Its code and policy revisions stay pinned.
 
