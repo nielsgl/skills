@@ -66,7 +66,7 @@ DEFAULTS = {
     "review": {"reviewers": [], "required": "", "timeout": 600, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},
     "ci": {"workflow": "", "required_checks": []},
-    "landing": {"base": "compare", "local_checks": [], "resolution_comment": False, "keep": []},
+    "landing": {"base": "compare", "local_checks": [], "resolution_comment": False, "chat_approval": False, "keep": []},
 }
 
 

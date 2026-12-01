@@ -38,6 +38,7 @@ Set `finish = "land"` only when the owner authorizes merging and closing full ti
 [landing]
 base = "compare"
 resolution_comment = true
+# chat_approval = true  # enable ordinary human-review approval in a bound personal chat
 # keep = [".env.local", "artifacts/manual-evidence"]
 # local_checks = ["make check", "make integration-test"]
 ```
@@ -49,3 +50,5 @@ With CI, configure the workflow and required jobs that exercise the PR checkout.
 After a verified merge, cleanup removes a pack-created checkout at the merged candidate, including its ignored files. Modified or untracked files retain the checkout. To preserve ignored files or directories, list their literal project-relative paths in `landing.keep` (default `[]`). A listed directory also protects ignored contents. The cleanup result names the paths that retained the checkout.
 
 For human-review issues, configure owners as authenticated account logins. A current approving review from an owner qualifies its exact head. To support chat, the operator can install an executable at `~/.config/ticket-workflow/verify-chat-approval`. It receives repository, numeric PR, full SHA and opaque message reference as four arguments. The verifier must read trusted host records, match the owner's identity, and verify that the original reply explicitly approved the displayed PR and revision. On success it prints JSON with approved=true, login, repo, integer pr, head and ref. Pass the reference via `--approval-ref`. Without a trusted verifier use the GitHub route. Pasted replies and agent assertions do not establish ownership.
+
+Enable `landing.chat_approval` when the project authorizes owner approval in the worker chat. Keep it false if published project rules require a GitHub review. With the personal chat-owner binding documented in README.md, the pack verifies the exact reply to its PR and head prompt. The external verifier above remains available for existing installations.

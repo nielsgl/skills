@@ -49,3 +49,7 @@ On a single-owner machine, bind the repository to your GitHub owner login in `~/
 ```
 
 This trusts the local OS account and its host transcripts. Use it only with personal profiles. The login must also be a published project owner. The worker shows the exact PR, SHA and outstanding findings. Reply to that message with the acceptance sentence it provides. The helper records the reply ID and accepted items and runs the normal landing checks. Codex requires a client-originated reply in the claimed chat. Claude requires a human-originated reply in the claimed session with CLAUDE_SESSION_ID available. Missing or unsupported host evidence leaves the handoff open. A separate human-review requirement still applies.
+
+Repair checks distinguish a rerun of an original finding from a regression demonstrated on both commits. New variants appear in the parent summary with their original reviewer level. Ticket resolution comments retain the complete evidence.
+
+For human-review labels, projects that allow transcript-verified approval can publish `chat_approval = true` under `[landing]`. A blocker acceptance, an operator observation and an ordinary approval are distinct decisions. The worker can request one explicit combined reply for a successful operator check and approval of the same head.

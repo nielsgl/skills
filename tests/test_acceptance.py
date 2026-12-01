@@ -23,7 +23,7 @@ class OwnerChatTest(TestCase):
         worker = "ba7872cd-864d-49e9-853d-5b126860169a"
         state = dict(worker=worker,repo="a/b")
         pr = dict(url="https://github.com/a/b/pull/9", headRefOid="a"*40)
-        review = dict(reviewed_head=pr["headRefOid"],history=[dict(stage="disposition",
+        review = dict(reviewed_head="b"*40, checked_head=pr["headRefOid"],history=[dict(stage="disposition",
                       decisions={"x":dict(action="remaining", evidence="reproduced")}, findings={"x":dict(trigger="open",consequence="lost")})])
         prompt = card(pr, remaining(review))
         final = "Waiting for human. CI passed.\n\n" + prompt + "\n"

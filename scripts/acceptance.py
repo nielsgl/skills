@@ -70,11 +70,35 @@ def host_messages(log, host, worker):
 
 
 def verify(state, owners, pr, review, head, ref):
-    need(head == pr["headRefOid"] == review["reviewed_head"], "Acceptance requires the exact reviewed head")
-    worker = state.get("worker")
-    need(worker and str(UUID(worker)) == worker, "Acceptance requires the original worker session")
+    need(head == pr["headRefOid"] == review["checked_head"], "Acceptance requires the exact reviewed head")
     items = remaining(review)
     need(items, "No confirmed blockers to accept")
+    receipt = chat_reply(state, owners, pr, card(pr, items), {REPLY}, ref)
+    receipt["items"] = {key: item["detail"] for key, item in items.items()}
+    return receipt
+
+
+APPROVE = "I approve merging this commit."
+OBSERVED = "I performed the listed checks and observed every expected result."
+
+
+def approval_prompt(pr):
+    return f"Approve merging {pr['url']} at {pr['headRefOid']}?\nReply: {APPROVE}"
+
+
+def evidence_prompt(pr, checks, offer_merge):
+    lines = [f"Verify {pr['url']} at {pr['headRefOid']}:"]
+    lines.extend(f"- {check}" for check in sorted(set(checks.values())))
+    lines.append(f"If every result matches, reply: {OBSERVED}")
+    if offer_merge:
+        lines.append(f"To also approve merging this commit, reply: {OBSERVED} {APPROVE}")
+    lines.append("Otherwise describe what happened.")
+    return "\n".join(lines)
+
+
+def chat_reply(state, owners, pr, prompt, replies, ref):
+    worker = state.get("worker")
+    need(worker and str(UUID(worker)) == worker, "Approval requires the original worker session")
     binding = Path.home()/".config/ticket-workflow/chat-owners.json"
     need(binding.is_file(), "Bind this personal chat profile to its owner as described in README.md")
     login = json.loads(binding.read_text()).get(state["repo"])
@@ -89,16 +113,14 @@ def verify(state, owners, pr, review, head, ref):
         need(os.environ.get("CLAUDE_SESSION_ID") == worker, "Run acceptance in the claimed worker chat")
         logs = list((Path.home()/".claude/projects").glob(f"*/{worker}.jsonl"))
     need(len(logs) == 1, "Cannot identify one local worker transcript")
-    prompt = card(pr, items)
     previous = None
     authorized_ref = None
     with logs[0].open() as stream:
         for assistant, message_id, message, human in host_messages(stream, host, worker):
             if not assistant:
                 has_prompt = isinstance(previous, str) and ("\n" + previous.rstrip()).endswith("\n" + prompt)
-                matches = human and has_prompt and ref in {message_id, "latest"} and message == REPLY
-                authorized_ref = message_id if matches else None
+                matches = human and has_prompt and ref in {message_id, "latest"} and isinstance(message, str) and message in replies
+                authorized_ref = (message_id, message) if matches else None
             previous = message if assistant else None
     need(authorized_ref, "Expected the owner's explicit reply to the current blocker handoff in this worker chat")
-    return dict(owner=login, head=head, worker=worker, ref=authorized_ref,
-                items={key: item["detail"] for key, item in items.items()})
+    return dict(owner=login, head=pr["headRefOid"], worker=worker, ref=authorized_ref[0], reply=authorized_ref[1])

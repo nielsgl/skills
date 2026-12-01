@@ -6,7 +6,7 @@ import sys
 from urllib.parse import quote
 
 from delivery import pr_info
-from finish import ci_status, qualifying_review, blocker_handoff
+from finish import ci_status, qualifying_review, blocker_handoff, owner_evidence
 from pack import git, gh, need, read, run, save
 
 
@@ -54,13 +54,13 @@ def approved(s, c, pr, ref):
             and reply.get("login", "").casefold() in owners)
 
 
-def permission(s, c, pr, ref):
+def permission(s, c, pr, ref, chat=None):
     issue = issue_data(s)
     need(issue["state"] == "open", "Ticket is no longer open")
     count = (issue.get("issue_dependencies_summary") or {}).get("blocked_by")
     need(type(count) is int and count == 0, "Ticket blockers are open or unknown")
     human = c["labels"]["human"] in {label["name"] for label in issue["labels"]}
-    return not human or approved(s, c, pr, ref)
+    return not human or bool(chat and c["landing"]["chat_approval"] and chat["head"] == pr["headRefOid"]) or approved(s, c, pr, ref)
 
 
 def observed_checks(s, c, pr, base):
@@ -151,22 +151,42 @@ def land(area, s, c, opt):
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
     from acceptance import card, remaining, verify
-    acceptance = None
+    acceptance = review.get("blocker_acceptance")
+    items = remaining(review)
+    if acceptance and (acceptance["head"] != pr["headRefOid"] or
+                       acceptance["items"] != {key: item["detail"] for key,item in items.items()}):
+        acceptance = None
     accept_head = getattr(opt, "accept_blockers", None)
     if accept_head:
         need(review.get("remaining_blockers"), "No blocker handoff to accept")
         acceptance = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref)
-    elif review.get("remaining_blockers"):
+        review["blocker_acceptance"] = acceptance
+        save(area / "review.json", review)
+    elif review.get("remaining_blockers") and not acceptance:
         result = blocker_handoff(review, pr)
-        items = remaining(review)
         if items:
             result["owner_prompt"] = card(pr, items)
         return result
+    from acceptance import APPROVE, OBSERVED, approval_prompt, chat_reply
+    waiting = owner_evidence(area,s,c,pr,review,opt)
+    if waiting:
+        return waiting
+    chat = None
+    observation = review.get("owner_observation", {})
+    if observation.get("head") == pr["headRefOid"] and observation.get("reply") == f"{OBSERVED} {APPROVE}":
+        chat = observation
     head = pr["headRefOid"]
     check_policy(s, c)
     waiting = dict(outcome="waiting_for_human", pr=pr["url"], head=head)
-    if not permission(s, c, pr, opt.approval_ref):
-        return waiting
+    native_reply = opt.approval_ref == "latest" and c["landing"]["chat_approval"]
+    permission_ref = None if accept_head or native_reply else opt.approval_ref
+    if not permission(s, c, pr, permission_ref, chat):
+        if not c["landing"]["chat_approval"]:
+            return waiting
+        waiting["owner_prompt"] = approval_prompt(pr)
+        if not opt.approval_ref or accept_head:
+            return waiting
+        chat = chat_reply(s, c["owners"], pr, waiting["owner_prompt"], {APPROVE}, opt.approval_ref)
     base = tip(s)
     git("fetch", "--quiet", "origin", f"refs/heads/{s['branch']}")
     need(git("rev-parse", "FETCH_HEAD") == base and git("merge-base", head, base) == base,
@@ -177,11 +197,19 @@ def land(area, s, c, opt):
                  reviewed_head=review["reviewed_head"],
                  checked_head=review["checked_head"], change_size=review["change_size"])
     need(pr_info(s, opt.pr, False)["headRefOid"] == head, "PR changed during checks")
-    if not permission(s, c, pr, opt.approval_ref):
+    if review.get("owner_checks"):
+        owner_evidence(area,s,c,pr_info(s,opt.pr,False),review,opt)
+    if chat and chat.get("reply") == APPROVE:
+        chat = chat_reply(s,c["owners"],pr,approval_prompt(pr),{APPROVE},chat["ref"])
+    if not permission(s, c, pr, permission_ref, chat):
         return waiting
+    if chat:
+        proof["human_approval"] = chat
+    if observation:
+        proof["owner_observation"] = observation
     need(tip(s) == base, "Base moved during checks; integrate, push and retry")
     if acceptance:
-        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref)
+        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref) if accept_head else acceptance
     save(record, proof)
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)

@@ -184,11 +184,14 @@ def assess(ids, filename, state=None):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
-        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope", "listed", "remaining"} and
+        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope", "listed", "remaining", "await_evidence"} and
              isinstance(record.get("evidence"), str) and record["evidence"].strip(), "Explain each disposition")
         level = ids[key].get("level", "blocker")
         need(record["action"] != "listed" or level != "blocker", "Confirm or decline each blocker")
         need(record["action"] != "remaining" or level == "blocker", "Only blockers can require handoff")
+        if record["action"] == "await_evidence":
+            need(level == "blocker" and ids[key].get("required_outcome") and ids[key].get("criterion_quote"),
+                 "Operator evidence must address a quoted ticket requirement")
         if record["action"] == "fixed":
             need(level != "noted", "Noted findings must be listed")
             need(isinstance(record.get("rule"), str) and record["rule"].strip()
@@ -209,9 +212,6 @@ def assess(ids, filename, state=None):
     return decisions
 
 
-def combine_reports(stage, reports, prior):
-    """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
-    def signature(f):
 def run_matches(evidence, sha, trigger):
     result = evidence.replace(sha, "").replace(trigger, "").strip(" :-–→")
     return sha in evidence and trigger in evidence and bool(result)
@@ -245,6 +245,9 @@ def scope_report(report, prior, base, head):
     report["verdict"] = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
 
 
+def combine_reports(stage, reports, prior):
+    """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
+    def signature(f):
         return tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
     known = {}
     combined = {}
@@ -280,6 +283,9 @@ def review(area, s, c, pr, opt):
     history = result.setdefault("history", [])
     if decisions:
         history.append(dict(stage="disposition", head=head, findings=pending, decisions=decisions))
+    for key, decision in decisions.items():
+        if decision["action"] == "await_evidence":
+            result.setdefault("owner_checks", {})[key] = pending[key]["criterion_quote"] + " — " + decision["evidence"]
     if remaining:
         result["remaining_blockers"] = True
     if old and not changed:
@@ -329,14 +335,14 @@ def review(area, s, c, pr, opt):
         futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name]) for name in names}
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
+        if stage != "broad" and "report" in response:
+            scope_report(response["report"], pending, base, head)
         for finding in response.get("report", {}).get("findings", []):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
                 finding["required_outcome"] = False
         response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
     save(area / f"{stage}-{head}-reports.json", reports)
-        if stage != "broad" and "report" in response:
-            scope_report(response["report"], pending, base, head)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     pending = combine_reports(stage, reports, pending)
     entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)
@@ -350,7 +356,11 @@ def review(area, s, c, pr, opt):
     if noted:
         history.append(dict(stage="disposition", head=head, findings=noted,
                             decisions={k:dict(action="listed", evidence=f"{f['trigger_type']} trigger, {f['method']}: {f['evidence']}") for k,f in noted.items()}))
-    result["pending"] = {k:f for k,f in pending.items() if k not in noted}
+    owner_checks = result.setdefault("owner_checks", {})
+    for key, finding in pending.items():
+        if finding.get("owner_check") and finding["required_outcome"] and finding["level"] == "blocker":
+            owner_checks[key] = finding["criterion_quote"] + " — " + finding["owner_check"]
+    result["pending"] = {k:f for k,f in pending.items() if k not in noted and k not in owner_checks}
     if not result["pending"]:
         return qualify(path, result)
     save(path, result)
@@ -395,6 +405,7 @@ def dispatch(entry, args):
     parser = argparse.ArgumentParser(prog=entry)
     parser.add_argument("pr", type=int)
     parser.add_argument("--issue", required=True, type=int)
+    parser.add_argument("--observation-ref", help="worker-chat reply confirming the recorded operator check")
     parser.add_argument("--accept-blockers", metavar="FULL_SHA", help="accept the specific confirmed blockers in the owner reply")
     parser.add_argument("--approval-ref", help="trusted host reference to the owner reply approving this candidate")
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
@@ -437,7 +448,7 @@ def dispatch(entry, args):
         result["review_counts"] = counts
         result["not_fixed"] = opt.left_open
         state["last_finish"] = dict(result, number=opt.pr, partial=opt.partial)
-        if result["outcome"] == "waiting_for_human" and c["finish"] == "land":
+        if result["outcome"] == "waiting_for_human" and (c["finish"] == "land" or result.get("pending_checks")):
             save(shared / "run.json", state)
             return result
         state.update(worker=None, released=True)

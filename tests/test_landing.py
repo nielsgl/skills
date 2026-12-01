@@ -112,6 +112,43 @@ class LandingTest(unittest.TestCase):
         self.assertTrue(result["checks"]["local"])
         self.assertIn("Accepted by owner owner",self.comments[0]["body"])
 
+    def test_owner_restart_evidence_and_combined_approval(self):
+        from acceptance import APPROVE, OBSERVED
+        self.issue["labels"] = [dict(name="human-review")]
+        self.c["landing"]["chat_approval"] = True
+        check = "Restart and sign in; the bookmark completes a typed nap interaction."
+        self.proof["owner_checks"] = {"broad-codex-1":check, "broad-claude-1":check}
+        save(self.area/"review.json",self.proof)
+        with patch("finish.gh",side_effect=self.api):
+            wait = self.invoke()
+            self.assertEqual(wait["outcome"],"waiting_for_human")
+            self.assertEqual(wait["owner_prompt"].count(check),1)
+            self.opt.observation_ref = "reply"
+            reply = OBSERVED+" "+APPROVE
+            receipt = dict(owner="owner", head=self.head, ref="reply", reply=reply)
+            self.pr["body"] = check
+            with patch("acceptance.chat_reply",return_value=receipt):
+                with self.assertRaisesRegex(ValueError,"PR body"):
+                    self.invoke()
+                self.pr["body"] = "\n".join([check, reply,"reply"])
+                result = self.invoke()
+            self.assertEqual(result["head"],self.head)
+            self.assertEqual(result["outcome"],"merged")
+            self.assertEqual(result["human_approval"]["reply"],reply)
+
+    def test_ordinary_chat_approval_and_github_only_policy(self):
+        from acceptance import APPROVE
+        self.issue["labels"] = [dict(name="human-review")]
+        self.assertNotIn("owner_prompt",self.invoke())
+        self.c["landing"]["chat_approval"] = True
+        self.assertIn(self.head,self.invoke()["owner_prompt"])
+        self.opt.approval_ref = "latest"
+        receipt = dict(owner="owner",head=self.head,ref="reply",reply=APPROVE)
+        with patch("acceptance.chat_reply",return_value=receipt) as verify:
+            result = self.invoke()
+            self.assertEqual(verify.call_count,2)
+        self.assertEqual(result["human_approval"],receipt)
+
     def test_stale_review(self):
         save(self.area/"review.json",dict(self.proof, checked_head=self.base))
         with self.assertRaisesRegex(ValueError,"qualifying review"):

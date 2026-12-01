@@ -49,6 +49,8 @@ def review_summary(area, pr, filename):
                 final[key] = (stage["findings"][key], d)
         for finding, d in final.values():
             level = finding.get("level", "blocker")
+            if d["action"] == "await_evidence":
+                continue
             if d["action"] == "fixed":
                 counts["fixed"][level] += 1
                 continue
