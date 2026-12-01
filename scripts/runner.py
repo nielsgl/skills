@@ -274,6 +274,8 @@ def main(args):
             for k, row in state["latest"].items():
                 worker = state["workers"].get(k, {})
                 rec = records.get(k, {})
+                receipt = rec.get("terminal") or rec.get("last_finish") or {}
+                row["review_counts"] = receipt.get("review_counts")
                 row.update(thread=worker.get("thread") or rec.get("worker"),
                            worktree=rec.get("worktree") or worker.get("worktree"))
                 if worker.get("previous"):

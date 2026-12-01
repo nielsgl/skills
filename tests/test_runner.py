@@ -77,8 +77,13 @@ class RunnerCommandsTest(TestCase):
                 result=main(["next","1","--statuses",'{"host-thread":"finished"}'])
                 self.assertTrue(result["done"])
                 self.assertEqual(result["tickets"]["4"]["outcome"],"unknown")
-                with patch("runner.reconcile_parent",return_value=["#4: a remaining item"]):
+                from pack import save, storage
+                counts = dict(fixed=dict(blocker=2, minor=1), listed=dict(blocker=0, minor=1, noted=3))
+                save(storage()/"4"/"run.json",dict(repo="a/b",issue=4,last_finish=dict(number=17,outcome="ready_pr",head="a",review_counts=counts)))
+                pr = dict(state="OPEN",isDraft=False,headRefOid="a",url="url",closingIssuesReferences=[dict(url=case.issues["4"]["html_url"])])
+                with patch("runner.gh",return_value=pr), patch("runner.reconcile_parent",return_value=["#4: a remaining item"]):
                     final=main(["closeout","1"])
+                    self.assertEqual(final["tickets"]["4"]["review_counts"],counts)
                     self.assertEqual(final["left_open"],["#4: a remaining item"])
                     self.assertEqual(final["tickets"]["4"]["thread"],"host-thread")
                     self.assertEqual(final["tickets"]["4"]["worktree"],str(host))
