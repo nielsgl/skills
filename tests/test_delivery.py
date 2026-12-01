@@ -175,7 +175,7 @@ class ReviewSequenceTest(unittest.TestCase):
 class LateFixTest(unittest.TestCase):
     def test_qualification_after_change(self):
         from pack import config, save
-        for case in ("main", "conflict", "topic", "fix_passes"):
+        for case in ("main", "conflict", "topic", "fix_passes", "failed_check"):
             with self.subTest(case=case), fixture() as area:
                 git("switch", "-qc", "ticket")
                 reviewed = change("product", "reviewed\n")
@@ -185,6 +185,9 @@ class LateFixTest(unittest.TestCase):
                 c["review"]["reviewers"].append("codex")
                 args = SimpleNamespace(decisions=None, checks="check passed")
                 save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed, look="broad", next="done", pending={}))
+                if case in ("conflict", "failed_check"):
+                    args.cause = "conflict-resolution" if case == "conflict" else "failed-required-check"
+                    save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed, look="check2", next="done", pending={}))
                 if case in ("main", "fix_passes"):
                     save(area/"review.json", dict(pr=8, head=reviewed, reviewed_head=reviewed,
                          look="broad", next="triage", pending={"original":FINDING},
@@ -226,7 +229,15 @@ class LateFixTest(unittest.TestCase):
                         from finish import qualifying_review
                         self.assertEqual(qualifying_review(area,state,pr)["reviewed_head"],reviewed)
                         self.assertEqual(first["next"], "done")
-                    elif case in ("topic", "conflict"):
+                    elif case in ("failed_check", "conflict"):
+                        self.assertEqual(first["look"], "landing_check")
+                        self.assertEqual(first["reviewed_head"],pr["headRefOid"])
+                        self.assertIn(args.cause, runner.call_args.args[1])
+                        self.assertEqual(runner.call_count, 2)
+                        pr["headRefOid"] = change("product","another repair")
+                        with self.assertRaisesRegex(ValueError,"final check"):
+                            invoke()
+                    elif case == "topic":
                         prompt = runner.call_args.args[1]
                         self.assertIn("manual resolution" if case == "conflict" else "branch addition", prompt)
                         self.assertEqual(runner.call_count, 2)

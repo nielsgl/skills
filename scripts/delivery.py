@@ -125,14 +125,18 @@ def repair_diff(start, head, upstream):
     return "\n".join(filter(None, patches))
 
 
-def integration_only(start, head, upstream):
+def only_upstream_merges(start, head, upstream):
     """Every commit after review must be a plain integration of the published base."""
     commits = git("rev-list", "--first-parent", f"{start}..{head}").splitlines()
     for commit in commits:
         parents = git("show", "-s", "--format=%P", commit).split()
         if len(parents) != 2 or git("merge-base", parents[1], upstream) != parents[1]:
             return False
-    return bool(commits) and not repair_diff(start, head, upstream)
+    return bool(commits)
+
+
+def integration_only(start, head, upstream):
+    return only_upstream_merges(start, head, upstream) and not repair_diff(start, head, upstream)
 
 
 def qualify(path, result):
@@ -221,7 +225,8 @@ def review(area, s, c, pr, opt):
     decisions = assess(pending, opt.decisions, s)
     fixed = any(d["action"] == "fixed" for d in decisions.values())
     remaining = any(d["action"] == "remaining" for d in decisions.values())
-    final = old.get("look") in {"check2", "late"}
+    cause = getattr(opt, "cause", None)
+    final = old.get("look") in {"check2", "late", "landing_check"}
     need(not fixed or (changed and not final), "A fix needs a changed commit before the final check")
     need(not remaining or final, "Fix confirmed blockers before the final check")
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
@@ -244,8 +249,13 @@ def review(area, s, c, pr, opt):
             result["carry_base"] = upstream
             history.append(dict(stage="carry_forward", base=base, head=head))
             return qualify(path, result)
-        need(not final, "No ticket edits after the final check")
-        if fixed:
+        if final:
+            need(old["look"] != "landing_check" and cause, "No ticket edits after the final check without an unused landing repair")
+            need(opt.checks.strip(), "Give the failed check or conflict and the new check results via --checks")
+            if cause == "conflict-resolution":
+                need(only_upstream_merges(base, head, upstream), "Expected a default-branch merge resolution")
+            stage = "landing_check"
+        elif fixed:
             need(getattr(opt, "checks", "").strip(), "Record affected checks via --checks")
             stage = "check1" if old["look"] == "broad" else "check2"
         else:
@@ -262,6 +272,8 @@ def review(area, s, c, pr, opt):
     scope = ("Decide whether this ticket can merge." if stage == "broad" else
              "Inspect only the delta since the previous review. Report only a finding left unfixed "
              "or a direct regression caused by this delta. Apply the same levels.")
+    if stage == "landing_check":
+        scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
     prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
               f"Prior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
@@ -279,7 +291,10 @@ def review(area, s, c, pr, opt):
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     pending = combine_reports(stage, reports, pending)
-    history.append(dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports))
+    entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)
+    if stage == "landing_check":
+        entry.update(cause=cause, checks=opt.checks)
+    history.append(entry)
     result.update(pending={}, reviewed_head=head, look=stage, next="triage")
     for field in ("checked_head", "carry_base", "change_size"):
         result.pop(field, None)
@@ -336,6 +351,7 @@ def dispatch(entry, args):
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
+    parser.add_argument("--cause", choices=("conflict-resolution", "failed-required-check"))
     parser.add_argument("--checks", default="", help="affected checks run on this repair head")
     opt = parser.parse_args(args)
     shared = storage() / str(opt.issue)
