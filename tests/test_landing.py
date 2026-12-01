@@ -30,16 +30,24 @@ class LandingTest(unittest.TestCase):
                           next="done", change_size="1 file changed")
         save(self.area/"review.json", self.proof)
         self.tips = [self.base,self.base]
+        self.comments = []
         self.merge_calls = 0
         self.interrupt = False
         self.bad_tree = False
         self.opt = SimpleNamespace(pr=9,partial=False,approval_ref=None)
-        for module in ("delivery","landing"):
+        for module in ("delivery","landing","left_open"):
             stack.enter_context(patch(module+".gh", side_effect=self.api))
         stack.enter_context(patch("landing.run", side_effect=self.command))
 
     def api(self,*args):
         path = args[-1]
+        if path == "user":
+            return dict(login="worker")
+        if path.endswith("/comments?per_page=100"):
+            return [self.comments]
+        if "POST" in args:
+            self.comments.append(dict(id=1,user=dict(login="worker"),body=path.removeprefix("body=")))
+            return self.comments[-1]
         if args[:2] == ("pr","view"):
             return dict(self.pr)
         if path == "repos/a/b":
@@ -181,24 +189,14 @@ class LandingTest(unittest.TestCase):
                     self.assertEqual(self.merge_calls, 0)
 
     def test_tracker_resolution_after_merge_only_once(self):
-        comments = []
         self.c["landing"]["resolution_comment"] = True
-
-        def api_with_comments(*args):
-            if args[-1] == "user":
-                return dict(login="worker")
-            if args[-1].endswith("comments?per_page=100"):
-                return [comments]
-            if "POST" in args:
-                comments.append(dict(user=dict(login="worker"),body=args[-1].removeprefix("body=")))
-                return comments[-1]
-            return self.api(*args)
-
-        with patch("landing.gh",side_effect=api_with_comments):
-            result = self.invoke()
-            self.assertEqual(self.invoke(),result)
-        self.assertEqual(len(comments),1)
-        self.assertIn(result["merged"],comments[0]["body"])
+        result = self.invoke()
+        self.assertEqual(self.invoke(),result)
+        self.assertEqual(len(self.comments),1)
+        body = self.comments[0]["body"]
+        self.assertIn(result["merged"], body)
+        self.assertIn(self.c["landing"]["local_checks"][0], body)
+        self.assertNotIn("{'local'", body)
 
     def test_external_merge_releases_run_for_both_finish_modes(self):
         from delivery import dispatch
@@ -214,3 +212,11 @@ class LandingTest(unittest.TestCase):
                 self.assertTrue(read(shared/"run.json")["released"])
                 self.assertIsNone(read(shared/"run.json")["worker"])
                 self.assertEqual(dispatch("finish", ["9", "--issue", "4"]), result)
+
+    def test_remote_branch_cleanup_preserves_new_work(self):
+        from landing import delete_remote_branch
+        remote = git("remote", "get-url", "origin")
+        git("push", "origin", "HEAD:refs/heads/ticket")
+        self.assertIn("retained", delete_remote_branch(remote, "ticket", self.base))
+        self.assertEqual(delete_remote_branch(remote, "ticket", self.head), "deleted")
+        self.assertEqual(delete_remote_branch(remote, "ticket", self.head), "already absent")

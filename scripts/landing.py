@@ -79,19 +79,20 @@ def observed_checks(s, c, pr, base):
     return {"local": commands}
 
 
-def resolution_note(s, pr, result, merged_sha):
-    marker = f"<!-- ticket-workflow {pr['number']} {result['head']} -->"
-    endpoint = f"repos/{s['repo']}/issues/{s['issue']}/comments"
-    login = gh("api", "user")["login"]
-    pages = gh("api", "--paginate", "--slurp", endpoint + "?per_page=100")
-    if not any(marker in c["body"] and c["user"]["login"] == login for page in pages for c in page):
-        detail = (f"Checked head: {result['head']}. Checks: {result['checks']}."
-                  if result["outcome"] == "merged" else result["reason"])
-        body = f"Completed by {pr['url']} ({merged_sha}). {detail}\n\n{marker}"
-        gh("api", "--method", "POST", endpoint, "-f", f"body={body}")
+def delete_remote_branch(remote, branch, head):
+    ref = f"refs/heads/{branch}"
+    git("check-ref-format", ref)
+    auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] if remote.startswith("https://github.com/") else []
+    advertised = git(*auth, "ls-remote", "--refs", remote, ref)
+    if not advertised:
+        return "already absent"
+    if advertised.split() != [head, ref]:
+        return "retained: branch moved"
+    git(*auth, "push", f"--force-with-lease={ref}:{head}", remote, f":{ref}")
+    return "deleted"
 
 
-def closeout(s, pr, proof, resolution_comment=False):
+def closeout(s, pr, proof, resolution_comment=False, lines=()):
     links = pr["closingIssuesReferences"]
     need(pr["baseRefName"] == s["branch"] and len(links) == 1 and links[0]["number"] == s["issue"]
          and links[0]["url"].lower().endswith(f"/{s['repo']}/issues/{s['issue']}".lower()),
@@ -106,9 +107,25 @@ def closeout(s, pr, proof, resolution_comment=False):
             result = dict(outcome="merged", merged=sha, url=pr["url"], **proof)
         else:
             result["reason"] = "The merged tree or parent differs from the checked combination."
-    if resolution_comment:
-        resolution_note(s, pr, result, sha)
     issue = issue_data(s)
+    lines = list(lines)
+    if result["outcome"] == "merged_unverified":
+        lines.append("Merged, unverified — " + result["reason"])
+    if resolution_comment or lines or s.get("reported_open") or issue.get("parent_issue_url"):
+        from left_open import publish
+        detail = ""
+        if resolution_comment:
+            detail = f"Completed by {pr['url']} ({sha}). "
+            if result["outcome"] == "merged":
+                checks = result["checks"]
+                detail += f"Checked head: {result['head']}. Checks: " + (checks.get("ci") or ", ".join(checks["local"]))
+            else:
+                detail += result["reason"]
+        publish(s, issue.get("parent_issue_url"), pr["number"], pr["url"], lines, detail)
+    if result["outcome"] == "merged" and s.get("ticket_branch"):
+        branch = s["ticket_branch"]
+        if pr.get("headRefName") == branch and branch != s["branch"] and not pr["isCrossRepository"]:
+            result["remote_branch"] = delete_remote_branch(f"https://github.com/{s['repo']}.git", branch, result["head"])
     if issue["state"] != "closed":
         run("gh", "issue", "close", str(s["issue"]), "--repo", s["repo"])
         need(issue_data(s)["state"] == "closed", "Issue closeout not yet confirmed")
@@ -117,14 +134,14 @@ def closeout(s, pr, proof, resolution_comment=False):
 
 def view(s, number):
     return gh("pr", "view", str(number), "--repo", s["repo"], "--json",
-              "number,state,url,headRefOid,mergeCommit,closingIssuesReferences,baseRefName")
+              "number,state,url,headRefOid,headRefName,isCrossRepository,mergeCommit,closingIssuesReferences,baseRefName")
 
 
 def land(area, s, c, opt):
     record = area / f"land-{opt.pr}.json"
     current = view(s, opt.pr)
     if current["state"] == "MERGED":
-        return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"])
+        return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
     head = pr["headRefOid"]
@@ -149,4 +166,4 @@ def land(area, s, c, opt):
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)
     need(current["state"] == "MERGED", "Merge not confirmed; rerun landing to reconcile")
-    return closeout(s, current, proof, c["landing"]["resolution_comment"])
+    return closeout(s, current, proof, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))

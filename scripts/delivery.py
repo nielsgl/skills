@@ -304,6 +304,7 @@ def dispatch(entry, args):
     parser.add_argument("pr", type=int)
     parser.add_argument("--issue", required=True, type=int)
     parser.add_argument("--approval-ref", help="trusted host reference to the owner reply approving this candidate")
+    parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
     parser.add_argument("--mechanism", help="new mechanism introduced after the repair check")
@@ -319,20 +320,28 @@ def dispatch(entry, args):
              "Use the dedicated ticket worktree returned by begin")
         if entry == "review":
             return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
+        from left_open import items, publish
+        opt.left_open = items(area, opt.pr, opt.not_fixed)
         if entry == "land" or c["finish"] == "land" and not opt.partial:
             from landing import land
             need(c["finish"] == "land" and not opt.partial, "Landing requires finish=land and a complete ticket")
             result = land(area, state, c, opt)
-            if result["outcome"] not in {"merged", "merged_unverified"}:
-                return result
         else:
             from finish import finish
             from landing import view, closeout
             current = view(state, opt.pr) if not opt.partial else None
             if current and current["state"] == "MERGED":
-                result = closeout(state, current, None, c["landing"]["resolution_comment"])
+                result = closeout(state, current, None, c["landing"]["resolution_comment"], opt.left_open)
             else:
                 result = finish(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
+        if result["outcome"] in {"ready_pr", "waiting_for_human"} and (opt.left_open or state.get("reported_open")):
+            issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
+            publish(state, issue.get("parent_issue_url"), opt.pr, result["pr"], opt.left_open)
+        state["reported_open"] = bool(opt.left_open)
+        state["last_finish"] = dict(result, number=opt.pr, partial=opt.partial)
+        if result["outcome"] == "waiting_for_human" and c["finish"] == "land":
+            save(shared / "run.json", state)
+            return result
         state.update(worker=None, released=True)
         if result["outcome"] in {"merged", "merged_unverified"}:
             state["terminal"] = result
