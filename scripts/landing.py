@@ -109,6 +109,12 @@ def closeout(s, pr, proof, resolution_comment=False, lines=()):
             result["reason"] = "The merged tree or parent differs from the checked combination."
     issue = issue_data(s)
     lines = list(lines)
+    accepted = result.get("acceptance")
+    if accepted:
+        for key, description in sorted(accepted["items"].items()):
+            if description in lines:
+                lines.remove(description)
+            lines.append(f"Accepted by owner {accepted['owner']} at {accepted['head']} ({accepted['ref']}) — {key}: {description}")
     if result["outcome"] == "merged_unverified":
         lines.append("Merged, unverified — " + result["reason"])
     if resolution_comment or lines or s.get("reported_open") or issue.get("parent_issue_url"):
@@ -144,8 +150,18 @@ def land(area, s, c, opt):
         return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
-    if review.get("remaining_blockers"):
-        return blocker_handoff(review, pr)
+    from acceptance import card, remaining, verify
+    acceptance = None
+    accept_head = getattr(opt, "accept_blockers", None)
+    if accept_head:
+        need(review.get("remaining_blockers"), "No blocker handoff to accept")
+        acceptance = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref)
+    elif review.get("remaining_blockers"):
+        result = blocker_handoff(review, pr)
+        items = remaining(review)
+        if items:
+            result["owner_prompt"] = card(pr, items)
+        return result
     head = pr["headRefOid"]
     check_policy(s, c)
     waiting = dict(outcome="waiting_for_human", pr=pr["url"], head=head)
@@ -164,6 +180,8 @@ def land(area, s, c, opt):
     if not permission(s, c, pr, opt.approval_ref):
         return waiting
     need(tip(s) == base, "Base moved during checks; integrate, push and retry")
+    if acceptance:
+        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref)
     save(record, proof)
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)

@@ -12,6 +12,16 @@ def line(value):
     return " ".join(value.split()).replace("<!--", "&lt;!--")
 
 
+def disposition_line(finding, d):
+    suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
+    detail = f"{line(suggestion)} — {line(d['evidence'])}"
+    if d.get("covering_issue"):
+        detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
+    elif d.get("exclusion"):
+        detail += f" ({line(d['exclusion'])})"
+    return f"[{finding.get('level', 'blocker')}] {detail}"
+
+
 def review_summary(area, pr, filename):
     cache = area / f"not-fixed-{pr}.json"
     source = Path(filename) if filename else cache
@@ -41,13 +51,7 @@ def review_summary(area, pr, filename):
             if d["action"] == "fixed":
                 counts["fixed"][level] += 1
                 continue
-            suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
-            detail = f"{line(suggestion)} — {line(d['evidence'])}"
-            if d.get("covering_issue"):
-                detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
-            elif d.get("exclusion"):
-                detail += f" ({line(d['exclusion'])})"
-            result.append(f"[{level}] {detail}")
+            result.append(disposition_line(finding, d))
     lines = list(dict.fromkeys(result))
     for entry in lines:
         level = entry.split("]", 1)[0][1:]

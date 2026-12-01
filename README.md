@@ -39,3 +39,13 @@ The standard installer only links skills. To enable automatic permission decisio
 Review the registered command in Codex's `/hooks` interface and trust it yourself. The installer copies a content-addressed hook into the user Codex directory, updates `ticket-workflow-repos.json`, and preserves other entries in `hooks.json`. To stop using it, remove its PermissionRequest entry. An empty repo list in the JSON file makes it abstain everywhere. Rerun the separate installer and review the command again when upgrading.
 
 The hook allows permission requests originating in an explicitly listed repository’s primary or registered linked checkout, across tools and commands. The list identifies trusted working directories; an approved command can act outside them. Decisions and the first 300 characters of the requested command are recorded in `log/ticket-workflow-permissions.jsonl` under the user Codex directory. Other directories get no hook output. Matching Codex hooks run concurrently: any deny wins, otherwise an allow approves, and all abstaining leaves the normal prompt. [Codex hooks](https://developers.openai.com/codex/hooks)
+
+### Accept a blocker handoff in a personal chat
+
+On a single-owner machine, bind the repository to your GitHub owner login in `~/.config/ticket-workflow/chat-owners.json`. Add one entry per repository. For example:
+
+```json
+{"organization/project": "owner-login"}
+```
+
+This trusts the local OS account and its host transcripts. Use it only with personal profiles. The login must also be a published project owner. The worker shows the exact PR, SHA and outstanding findings. Reply to that message with the acceptance sentence it provides. The helper records the reply ID and accepted items and runs the normal landing checks. Codex requires a client-originated reply in the claimed chat. Claude requires a human-originated reply in the claimed session with CLAUDE_SESSION_ID available. Missing or unsupported host evidence leaves the handoff open. A separate human-review requirement still applies.

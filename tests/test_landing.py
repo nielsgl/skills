@@ -92,6 +92,26 @@ class LandingTest(unittest.TestCase):
         self.assertEqual(self.invoke(),result)
         self.assertEqual(self.merge_calls,1)
 
+    def test_accepted_blocker_uses_verified_landing_and_survives_interruption(self):
+        self.proof["remaining_blockers"] = True
+        self.proof["history"].append(dict(stage="disposition", decisions={"B1":{"action":"remaining","evidence":"reproduced"}},
+                                           findings={"B1":dict(trigger="open",consequence="lost")}))
+        save(self.area/"review.json",self.proof)
+        self.assertIn("open → lost",self.invoke()["owner_prompt"])
+        self.opt.accept_blockers = self.head
+        self.opt.approval_ref = "reply"
+        receipt=dict(owner="owner",head=self.head,ref="reply",items={"B1":"open → lost"})
+        self.interrupt = True
+        with patch("acceptance.verify",return_value=receipt) as verifier:
+            with self.assertRaises(OSError):
+                self.invoke()
+            self.assertEqual(verifier.call_count,2)
+        result=self.invoke()
+        self.assertEqual(result["outcome"],"merged")
+        self.assertEqual(result["acceptance"],receipt)
+        self.assertTrue(result["checks"]["local"])
+        self.assertIn("Accepted by owner owner",self.comments[0]["body"])
+
     def test_stale_review(self):
         save(self.area/"review.json",dict(self.proof, checked_head=self.base))
         with self.assertRaisesRegex(ValueError,"qualifying review"):

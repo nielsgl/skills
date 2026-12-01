@@ -360,6 +360,7 @@ def dispatch(entry, args):
     parser = argparse.ArgumentParser(prog=entry)
     parser.add_argument("pr", type=int)
     parser.add_argument("--issue", required=True, type=int)
+    parser.add_argument("--accept-blockers", metavar="FULL_SHA", help="accept the specific confirmed blockers in the owner reply")
     parser.add_argument("--approval-ref", help="trusted host reference to the owner reply approving this candidate")
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
     parser.add_argument("--partial", action="store_true")
@@ -370,6 +371,9 @@ def dispatch(entry, args):
     shared = storage() / str(opt.issue)
     with locked(shared / "lock"):
         area, state, c = ticket(opt.issue)
+        if opt.accept_blockers:
+            need(entry in {"finish","land"} and c["finish"] == "land" and not opt.partial and opt.approval_ref,
+                 "Blocker acceptance requires a full land-mode ticket and an owner reply reference")
         if entry != "review" and state.get("terminal"):
             need(opt.pr == state["terminal"]["pr"], "Terminal record belongs to a different PR")
             return state["terminal"]
