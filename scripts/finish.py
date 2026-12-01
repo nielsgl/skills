@@ -37,4 +37,5 @@ def finish(area, state, c, pr, opt):
     from delivery import pr_info
     need(pr_info(state, opt.pr, opt.partial)["headRefOid"] == result["head"], "Candidate moved")
     return dict(outcome="waiting_for_human" if human else "ready_pr", pr=pr["url"], head=result["head"],
-                ci=checks, issue=opt.issue, pack=state["revision"])
+                ci=checks, issue=opt.issue, pack=state["revision"], reviewed_head=result["reviewed_head"],
+                checked_head=result["checked_head"], change_size=result["change_size"])

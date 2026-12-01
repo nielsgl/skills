@@ -11,6 +11,8 @@ from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket
 FINDING = {"type": "object", "additionalProperties": False,
            "properties": {k: {"type": "string"} for k in ("location", "trigger", "consequence")},
            "required": ["location", "trigger", "consequence"]}
+FINDING["properties"]["required_outcome"] = {"type": "boolean"}
+FINDING["required"].append("required_outcome")
 SCHEMA = {"type": "object", "additionalProperties": False,
           "properties": {"verdict": {"enum": ["approve", "changes_required"], "type": "string"},
                          "must_fix": {"type": "array", "items": FINDING},
@@ -29,7 +31,8 @@ def validate(report):
          "Invalid findings")
     for item in must:
         need(type(item) is dict and set(item) == set(FINDING["required"]) and
-             all(isinstance(v, str) and v.strip() for v in item.values()), "Incomplete material finding")
+             type(item["required_outcome"]) is bool and
+             all(isinstance(item[k], str) and item[k].strip() for k in ("location", "trigger", "consequence")), "Incomplete material finding")
     need(report["verdict"] == ("changes_required" if must else "approve"), "Contradictory verdict")
     return report
 
@@ -100,24 +103,38 @@ def repair_diff(start, head, upstream):
     return "\n".join(filter(None, patches))
 
 
-def prose_edit(start, head):
-    """Conservatively skip a reviewer only for edits to existing prose documents."""
-    changes = git("diff", "--name-status", "--no-renames", start, head).splitlines()
-    for change in changes:
-        kind, path = change.split("\t", 1)
-        if kind != "M" or Path(path).suffix.lower() not in {".md", ".rst", ".txt"}:
+def tests_or_prose(start, head):
+    paths = git("diff", "--name-only", "-z", "--no-renames", start, head).strip("\0").split("\0")
+    for name in paths:
+        path = Path(name)
+        test_path = any(part.lower() in {"test", "tests", "__tests__"} or part.endswith("Tests")
+                        for part in path.parts[:-1]) or re.search(r"(^test_|[._](test|spec)\.)", path.name)
+        if not test_path and path.suffix.lower() not in {".md", ".rst"}:
             return False
-        if path.startswith((".github/", "scripts/", "tests/")):
-            return False
-    return bool(changes)
+    return True
+
+
+def qualify(path, result, reviewed):
+    result.update(next="done", reviewed_head=reviewed, checked_head=result["head"],
+                  change_size=git("diff", "--shortstat", reviewed, result["head"]) or "0 files changed")
+    save(path, result)
+    return result
 
 
 def assess(ids, filename):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
-    for record in decisions.values():
-        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed"} and
+    for key, record in decisions.items():
+        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope"} and
              isinstance(record.get("evidence"), str) and record["evidence"].strip(), "Explain each disposition")
+        if record["action"] == "fixed":
+            need(isinstance(record.get("rule"), str) and record["rule"].strip()
+                 and isinstance(record.get("paths"), list) and record["paths"]
+                 and all(isinstance(p, str) and p.strip() for p in record["paths"]),
+                 "Name the broken rule and the coverage of each affected path")
+        if record["action"] == "out_of_scope":
+            need(not ids[key].get("required_outcome", False) and record.get("exclusion"),
+                 "Required ticket outcomes cannot be excluded; name the excluding rule or ticket")
     return decisions
 
 
@@ -129,30 +146,32 @@ def review(area, s, c, pr, opt):
     stage = old.get("next", "broad")
     if stage == "done" and head == old["head"]:
         return old
-    late_change = stage == "done"
-    if late_change:
-        stage = "late"
-    need(stage != "blocked", "Final review left a material unresolved finding; report the decision")
     if opt.decisions is None and old.get("head") == head and old.get("pending"):
         return old
     decisions = assess(old.get("pending", {}), opt.decisions)
     fixed = any(r["action"] == "fixed" for r in decisions.values())
-    if stage == "adjudicate":
-        need(not fixed, "A material final finding remains; report it to the owner")
-    if old and not late_change:
-        need((old["head"] != head) == fixed, "A fixed finding needs a new commit; an unrelated change cannot qualify")
-        if not fixed:
-            stage = "done"
-        if stage == "final" and opt.nonbehavioral and prose_edit(old["head"], head):
-            need(opt.nonbehavioral.strip(), "Explain why the change has no behavioral effect")
-            stage = "done"
+    mechanism = getattr(opt, "mechanism", None)
+    if mechanism:
+        need(stage == "after_repair" and fixed and mechanism.strip() and mechanism in pr["body"],
+             "Describe the new mechanism in the PR and use --mechanism after the repair check")
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
-                  pr=pr["number"], head=head, next="done", pending={})
+                  pr=pr["number"], head=head, pending={})
     history = result.setdefault("history", [])
-    if stage == "done":
-        history.append(dict(stage="disposition", head=head, decisions=decisions, reason=opt.nonbehavioral))
-        save(path, result)
-        return result
+    late_change = stage == "done"
+    if late_change:
+        stage = "late"
+    elif old:
+        need((old["head"] != head) == fixed, "Fixed findings need a changed head; unrelated edits need separate review")
+        if fixed:
+            need(getattr(opt, "checks", "").strip(), "Record affected checks run on the final head via --checks")
+            need(git("merge-base", old["head"], head) == old["head"], "Reviewed history was rewritten")
+        history.append(dict(stage="disposition", head=head, decisions=decisions, checks=getattr(opt,"checks","")))
+        if fixed and stage == "after_broad" and not tests_or_prose(old["head"], head):
+            stage = "repair"
+        elif mechanism:
+            stage = "mechanism"
+        else:
+            return qualify(path, result, old["reviewed_head"])
     upstream = f"refs/remotes/origin/{s['branch']}"
     git("fetch", "--quiet", "origin", f"+refs/heads/{s['branch']}:{upstream}")
     context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
@@ -164,25 +183,31 @@ def review(area, s, c, pr, opt):
         diff = repair_diff(base, head, upstream)
         if late_change and not diff:
             history.append(dict(stage="carry_forward", base=base, head=head, reason="No ticket delta"))
-            save(path, result)
-            return result
+            return qualify(path, result, old.get("reviewed_head", old["head"]))
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
         if rules:
             standard += "\n" + git("show", f"{s['policy']}:{rules}")
-    scope = "Review all material defects." if stage == "broad" else "Review only these repairs and affected callers."
+    scope = {
+        "broad": "Review all material defects.",
+        "repair": "Only report a listed finding left unfixed or a problem introduced by the repair, including "
+                  "its callers. A missing path that reaches the broken rule and still fails counts as unfixed. "
+                  "Report nothing else.",
+        "mechanism": f"Check only the new mechanism ({mechanism}) and direct regressions.",
+        "late": "Check only the later change and its direct effects.",
+    }[stage]
     prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
               f"Prior findings: {json.dumps(old.get('pending', {}))}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
-    names = [required] if stage in {"final", "late", "late_verify"} else c["review"]["reviewers"]
+    names = [required] if stage in {"mechanism", "late"} else c["review"]["reviewers"]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
         futures = {}
         for name in names:
             role = "Trace promised behavior from entry point through real boundaries."
             if name == required:
                 role = "Hunt material defects and regressions." + (" " + role if len(names) == 1 else "")
-            futures[name] = pool.submit(provider, name, prompt + role, c["review"]["timeout"], c["review"][name])
+            futures[name] = pool.submit(provider, name, prompt + (role if stage == "broad" else ""), c["review"]["timeout"], c["review"][name])
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
@@ -191,9 +216,12 @@ def review(area, s, c, pr, opt):
     pending = {f"{name}-{i}": item for name, response in reports.items()
                for i, item in enumerate(response.get("report", {}).get("must_fix", []), 1)}
     history.append(dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports))
-    result.update(pending=pending, next={"broad": "repair", "repair": "final", "final": "adjudicate",
-                                         "late": "late_verify", "late_verify": "adjudicate"}[stage]
-                  if pending else "done")
+    result.update(pending=pending, reviewed_head=head, next={"broad":"after_broad", "repair":"after_repair",
+                                                          "mechanism":"settle", "late":"settle"}[stage])
+    result.pop("checked_head", None)
+    result.pop("change_size", None)
+    if not pending:
+        return qualify(path, result, head)
     save(path, result)
     return result
 
@@ -204,7 +232,8 @@ def dispatch(entry, args):
     parser.add_argument("--issue", required=True, type=int)
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
-    parser.add_argument("--nonbehavioral", help="why the post-repair edit affects only documentation/comments")
+    parser.add_argument("--mechanism", help="new mechanism introduced after the repair check")
+    parser.add_argument("--checks", default="", help="affected checks run on this repair head")
     opt = parser.parse_args(args)
     shared = storage() / str(opt.issue)
     with locked(shared / "lock"):

@@ -18,3 +18,7 @@ Check other entry points that share the broken rule. Use the project's threat mo
 Offer at most five high-value SHOULD-FIX suggestions. Leave out preferences about naming, formatting, refactoring and prose. Omit hypothetical test variants when the behavior works. Exclude pre-existing problems the change does not worsen, unless the ticket explicitly requires that behavior. Leave another ticket's work to that ticket.
 
 Use approve when there are no material findings, including when suggestions remain. Otherwise return changes_required.
+
+Approve when the change improves the codebase and delivers the ticket, even if it is imperfect. When confidence in a severe trigger is low, make it a suggestion and say what would confirm it. Omit requests for tests, variants or evidence when the behavior works unless the ticket requires that evidence as its deliverable. Set required_outcome for findings about a missing acceptance outcome or required evidence.
+
+Intermediate revisions of this unmerged ticket require data compatibility only when someone relies on them. A change to a released build's saved-data contract requires an explicit owner decision.
