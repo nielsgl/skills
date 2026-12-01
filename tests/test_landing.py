@@ -155,3 +155,19 @@ class LandingTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError,"strict checks"):
                         check_policy(self.s,self.c)
+
+    def test_configured_ci_requires_the_matching_pair(self):
+        self.c["ci"] = dict(workflow="checks.yml", required_checks=["product"])
+        run = dict(head_sha=self.head, run_number=8, run_attempt=1, status="completed", conclusion="success",
+                   html_url="ci-run", id=17)
+        job = dict(name="product", status="completed", conclusion="success")
+        for tested_base in ("other", self.base):
+            run["pull_requests"] = [dict(number=9, base=dict(ref="trunk",sha=tested_base), head=dict(sha=self.head))]
+            self.tips = [self.base,self.base]
+            with patch("finish.gh", side_effect=[dict(workflow_runs=[run]),[dict(jobs=[job])]]):
+                if tested_base == self.base:
+                    self.assertEqual(self.invoke()["checks"], {"ci":"ci-run"})
+                else:
+                    with self.assertRaisesRegex(ValueError, "this base"):
+                        self.invoke()
+                    self.assertEqual(self.merge_calls, 0)

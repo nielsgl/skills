@@ -15,6 +15,17 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             assess(["claude-1"], None)
 
+    def test_required_outcomes_cannot_be_excluded(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as temp:
+            path = Path(temp)/"choices.json"
+            path.write_text(json.dumps({"item":{"action":"out_of_scope","exclusion":"another ticket",
+                                                 "evidence":"inspected acceptance criteria"}}))
+            with self.assertRaisesRegex(ValueError,"Required ticket outcomes"):
+                assess({"item":{"required_outcome":True}},path)
+
 class ProviderOptionsTest(unittest.TestCase):
     def test_model_and_effort(self):
         from delivery import provider
