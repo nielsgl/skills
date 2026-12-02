@@ -67,8 +67,19 @@ def provider(name, prompt, timeout, settings):
         schema = Path(directory) / "schema.json"
         output = Path(directory) / "result.json"
         schema.write_text(json.dumps(SCHEMA))
+        scratch = (Path(directory) / "scratch").resolve()
+        scratch.mkdir()
+        prompt += (f"\nUse {scratch} for temporary files, build output or a disposable copy of the "
+                   "candidate. Bind test servers only to 127.0.0.1. Record any verification limits.")
         if name == "codex":
-            args = ["codex", "exec", "--ephemeral", "-s", "read-only", "-c", "memories.use_memories=false",
+            args = ["codex", "exec", "--ephemeral", "--color", "never",
+                    "-c", 'default_permissions="pack-review"',
+                    "-c", 'permissions.pack-review.extends=":read-only"',
+                    "-c", f'permissions.pack-review.filesystem={{ {json.dumps(str(scratch))} = "write" }}',
+                    "--enable", "network_proxy",
+                    "-c", 'permissions.pack-review.network={ enabled=true, mode="limited", allow_local_binding=true, domains={"127.0.0.1"="allow","localhost"="allow"} }',
+                    "-c", f"shell_environment_policy.set.TMPDIR={json.dumps(str(scratch))}",
+                    "-c", 'approval_policy="never"', "-c", "memories.use_memories=false",
                     "-c", "memories.generate_memories=false", "--output-schema", str(schema),
                     "--output-last-message", str(output), "-"]
         else:
@@ -77,7 +88,8 @@ def provider(name, prompt, timeout, settings):
             except (OSError, subprocess.SubprocessError) as exc:
                 return {"error": f"Cannot locate Git metadata for the reviewer sandbox: {exc}"}
             sandbox = dict(enabled=True, autoAllowBashIfSandboxed=True, allowUnsandboxedCommands=False,
-                           failIfUnavailable=True, filesystem=dict(denyWrite=[str(Path.cwd().resolve()), str(common)]))
+                           failIfUnavailable=True, network=dict(allowLocalBinding=True, allowedDomains=["localhost","127.0.0.1"]),
+                           filesystem=dict(allowWrite=[str(scratch)], denyWrite=[str(Path.cwd().resolve()), str(common)]))
             prompt += ("\nClaude shell: use sandboxed Bash for read-only commands. In dontAsk mode output "
                        "redirection may be refused before execution. Use inline scripts and print to stdout.")
             args = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
@@ -100,7 +112,12 @@ def provider(name, prompt, timeout, settings):
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             parsed = json.loads(raw)
             report = parsed if name == "codex" else parsed["structured_output"]
-            return {"report": validate(report)}
+            if name == "codex":
+                model = re.search(r"(?m)^model:\s*([^\s]+)", proc.stderr)
+                models = [model[1]] if model else []
+            else:
+                models = list(parsed.get("modelUsage", {}))
+            return {"report": validate(report), "observed_models": models}
         except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
             return {"error": str(exc), "output": raw}
 
@@ -374,7 +391,7 @@ def review(area, s, c, pr, opt):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
                 finding["required_outcome"] = False
-        response["settings"] = {key: value or "CLI default" for key, value in c["review"][name].items()}
+        response["settings"] = dict(c["review"][name], model=", ".join(response.get("observed_models", [])) or "unreported")
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     pending = combine_reports(stage, reports, pending)
