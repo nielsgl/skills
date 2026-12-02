@@ -5,7 +5,7 @@ from finish import ci_status
 
 class CiTest(unittest.TestCase):
     def test_run_and_actual_jobs(self):
-        run = dict(head_sha="h", pull_requests=[dict(number=3, base=dict(ref="trunk"))],
+        run = dict(event="pull_request", head_sha="h", pull_requests=[dict(number=3, base=dict(ref="trunk"))],
                    run_number=9, run_attempt=2, status="completed", conclusion="success", html_url="run", id=2)
         job = dict(name="test", status="completed", conclusion="success")
         for runs, jobs, ok in [([run], [job], True), ([], [job], False),
@@ -52,18 +52,27 @@ class NoCiTest(unittest.TestCase):
                             finish(*args)
 
 class DelayedCiTest(unittest.TestCase):
-    def test_delayed_index_uses_branch_fallback_and_checks_exact_attempt(self):
+    def test_delayed_index_uses_unfiltered_fallback_and_checks_exact_attempt(self):
         state = dict(repo="a/b", branch="main")
         config = dict(ci=dict(workflow="ci.yml", required_checks=["test"]))
         pr = dict(number=7, headRefOid="candidate", headRefName="feature")
-        run = dict(id=19, head_sha="candidate", run_number=5, run_attempt=2, status="completed",
+        run = dict(id=19, event="pull_request", head_sha="candidate", run_number=5, run_attempt=2, status="completed",
                    conclusion="success", html_url="run", pull_requests=[
                        dict(number=7, head=dict(sha="candidate"), base=dict(ref="main",sha="base"))])
         empty = dict(workflow_runs=[])
         for base in ("base", "other"):
-            responses = [empty, empty, empty, dict(workflow_runs=[dict(run,head_sha="stale"),run]),
-                         [dict(jobs=[dict(name="test", status="completed", conclusion="success")])]]
-            with patch("finish.time.sleep") as wait, patch("finish.gh", side_effect=responses) as api:
+            fallback_calls = []
+            def lookup(*args):
+                if "--paginate" in args:
+                    return [dict(jobs=[dict(name="test", status="completed", conclusion="success")])]
+                if any(arg.startswith(("event=", "branch=", "head_sha=")) for arg in args):
+                    return empty
+                fallback_calls.append(args)
+                if len(fallback_calls) == 1:
+                    return empty
+                return dict(workflow_runs=[dict(run, head_sha="stale", run_number=6),
+                                           dict(run, event="push", run_number=7), run])
+            with patch("finish.time.sleep") as wait, patch("finish.gh", side_effect=lookup) as api:
                 if base == "base":
                     self.assertEqual(ci_status(state,config,pr,base), "run")
                     self.assertIn("/attempts/2/jobs", api.call_args.args[-1])
@@ -71,4 +80,4 @@ class DelayedCiTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,"this base"):
                         ci_status(state,config,pr,base)
                 wait.assert_called_once_with(30)
-                self.assertIn("branch=feature", api.call_args_list[1].args)
+                self.assertEqual(len(fallback_calls), 2)

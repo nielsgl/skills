@@ -231,7 +231,7 @@ class LandingTest(unittest.TestCase):
 
     def test_configured_ci_requires_the_matching_pair(self):
         self.c["ci"] = dict(workflow="checks.yml", required_checks=["product"])
-        run = dict(head_sha=self.head, run_number=8, run_attempt=1, status="completed", conclusion="success",
+        run = dict(event="pull_request", head_sha=self.head, run_number=8, run_attempt=1, status="completed", conclusion="success",
                    html_url="ci-run", id=17)
         job = dict(name="product", status="completed", conclusion="success")
         for tested_base in ("other", self.base):

@@ -8,13 +8,12 @@ def ci_status(s, c, pr, base=None):
     repo = s["repo"]
     workflow = c["ci"]["workflow"]
     endpoint = f"repos/{repo}/actions/workflows/{workflow}/runs"
-    query = ("api", "--method", "GET", endpoint, "-f", "event=pull_request", "-f", "per_page=100")
+    query = ("api", "--method", "GET", endpoint, "-f", "per_page=100")
     for attempt in range(11):
-        runs = gh(*query, "-f", f"head_sha={pr['headRefOid']}")["workflow_runs"]
+        runs = gh(*query, "-f", "event=pull_request", "-f", f"head_sha={pr['headRefOid']}")["workflow_runs"]
         if not runs:
-            branch_filter = ("-f", f"branch={pr['headRefName']}") if pr.get("headRefName") else ()
-            runs = gh(*query, *branch_filter)["workflow_runs"]
-        matched = [r for r in runs if r["head_sha"] == pr["headRefOid"] and
+            runs = gh(*query)["workflow_runs"]
+        matched = [r for r in runs if r["event"] == "pull_request" and r["head_sha"] == pr["headRefOid"] and
                    (not r["pull_requests"] or any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"]
                                                   for p in r["pull_requests"]))]
         if matched:
