@@ -322,7 +322,7 @@ class LandingTest(unittest.TestCase):
         items = {k:v["detail"] for k,v in remaining(self.proof).items()}
         receipt = dict(owner="owner", head=original, ref="reply", items=items)
         git("switch","-q","trunk")
-        conflict = kind == "conflict"
+        conflict = kind in {"conflict", "default regression"}
         self.base = change("product" if conflict else "shared", "upstream")
         git("push","-q","origin","trunk")
         git("switch","-q","ticket")
@@ -347,16 +347,33 @@ class LandingTest(unittest.TestCase):
             opt = SimpleNamespace(decisions=None, checks="tests passed",
                                   cause="failed-required-check" if kind=="edit" else "conflict-resolution")
             # The conflict resolution must differ from Git's automatic merge tree.
-            with patch("delivery.provider",return_value=OK) as provider, patch("delivery.gh",return_value={"body":""}):
+            def reviewer(name, prompt, *args):
+                if kind != "default regression":
+                    return OK
+                self.assertIn(f"Merged default branch {self.base}",prompt)
+                def replay(sha):
+                    return f"git show {sha}:product → {git('show',sha+':product')}"
+                finding = dict(FINDING, basis="regression", trigger="read integrated product",
+                               base_run=replay(self.base), head_run=replay(self.head))
+                return dict(report=dict(verdict="changes_required",findings=[finding]))
+            with patch("delivery.provider",side_effect=reviewer) as provider, patch("delivery.gh",return_value={"body":""}):
                 reviewed = review(self.area,self.s,self.c,dict(self.pr,body="changes"),opt)
                 stage = reviewed["history"][-1]["stage"]
                 self.assertEqual(stage, "carry_forward" if kind=="clean" else "landing_check")
                 self.assertEqual(provider.call_count, 0 if kind=="clean" else len(self.c["review"]["reviewers"]))
+            if kind == "default regression":
+                key, = reviewed["pending"]
+                self.assertEqual(reviewed["pending"][key]["level"],"blocker")
+                opt.decisions = self.area/"decision"
+                save(opt.decisions,{key:dict(action="remaining",evidence="reproduced on integrated head")})
+                review(self.area,self.s,self.c,self.pr,opt)
             if kind != "clean":
                 self.opt.accept_blockers = self.opt.approval_ref = None
             result = self.invoke()
             verifier.assert_called_once()
-            if kind == "edit":
+            if kind in {"edit", "default regression"}:
+                if kind == "default regression":
+                    self.assertIn("read integrated product",result["owner_prompt"])
                 self.assertEqual(result["outcome"],"waiting_for_human")
                 self.assertIn(self.head,result["owner_prompt"])
                 self.assertEqual(self.merge_calls,0)
@@ -373,3 +390,6 @@ class LandingTest(unittest.TestCase):
 
     def test_ticket_edit_requires_new_acceptance(self):
         self.exercise_updated_acceptance("edit")
+
+    def test_default_branch_regression_requires_new_acceptance(self):
+        self.exercise_updated_acceptance("default regression")

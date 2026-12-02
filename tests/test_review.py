@@ -183,3 +183,15 @@ class RepairBasisTest(unittest.TestCase):
                 self.assertEqual(item["level"], level)
                 self.assertEqual(report["original_verdict"], "changes_required")
                 self.assertEqual(report["verdict"], "approve" if level == "noted" else "changes_required")
+
+    def test_same_symptom_on_two_references_retains_both_replays_for_triage(self):
+        from delivery import combine_reports, scope_report
+        from test_delivery import FINDING
+        reports = {}
+        for reviewer, sha in (("codex","aaa"),("claude","ccc")):
+            finding = dict(FINDING, basis="regression", base_run=f"{sha} run → ok", head_run="bbb run → failed")
+            report = dict(verdict="changes_required",findings=[finding])
+            scope_report(report, {}, "aaa", "bbb", merged_default="ccc")
+            reports[reviewer] = dict(report=report)
+        combined = combine_reports("check2",reports,{})
+        self.assertEqual({f["base_run_sha"] for f in combined.values()}, {"aaa","ccc"})

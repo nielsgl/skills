@@ -457,6 +457,14 @@ class FixedReferenceTest(unittest.TestCase):
                 git("switch", "-qc", "ticket")
                 broad = change("product", "broad")
                 previous = broad if stage == "check1" else change("product", "intermediate")
+                merged_default = git("rev-parse","trunk")
+                if stage == "check2":
+                    git("switch","-q","trunk")
+                    merged_default = change("shared","supported")
+                    upstream_tip = change("later","outside the candidate")
+                    git("push","-q","origin","trunk")
+                    git("switch","-q","ticket")
+                    git("merge","--no-ff","--no-edit",merged_default)
                 head = change("product", "repair")
                 first = dict(FINDING, trigger="first input")
                 second = dict(FINDING, trigger="second input", level="minor")
@@ -473,6 +481,11 @@ class FixedReferenceTest(unittest.TestCase):
                     self.assertIn(f"Diff base {previous}. Regression reference {broad}. Head {head}",prompt)
                     findings = [dict(FINDING, trigger="regression", basis="regression",
                                      base_run=f"{broad} run → ok", head_run=f"{head} run → broken")]
+                    self.assertIn(f"Merged default branch {merged_default}", prompt)
+                    if stage == "check2":
+                        findings.extend(dict(FINDING,trigger=label,basis="regression",
+                                             base_run=f"{sha} run → ok",head_run=f"{head} run → broken")
+                                        for label,sha in (("default regression",merged_default),("unmerged tip",upstream_tip)))
                     findings.append(dict(second,basis="unfixed",prior_id="second"))
                     if stage != "check1":
                         self.assertIn('"first": "first input"', prompt)
@@ -493,10 +506,21 @@ class FixedReferenceTest(unittest.TestCase):
                     continue
                 self.assertEqual(result["pending"]["first"]["level"],"blocker")
                 lines, counts = review_summary(area,1,None)
-                self.assertEqual(counts["scope_lowered_blockers"],{"claude":1})
-                self.assertIn("temporary behavior", lines[0])
+                self.assertEqual(counts["scope_lowered_blockers"],{"claude":2 if stage=="check2" else 1})
+                self.assertTrue(any("temporary behavior" in line for line in lines))
+                if stage == "check2":
+                    self.assertTrue(any("unmerged tip" in line for line in lines))
                 dispositions = {"first":dict(action="remaining", evidence="reproduced"),
                                 "second":dict(action="listed", evidence="small effect")}
+                if stage == "check2":
+                    upstream_key = next(k for k,f in result["pending"].items() if f["trigger"]=="default regression")
+                    self.assertEqual(result["pending"][upstream_key]["level"],"blocker")
+                    dispositions[key] = dict(action="remaining", evidence="reproduced")
+                    dispositions[upstream_key] = dict(action="preexisting", evidence="same failure",base_run=f"{broad} run → broken")
+                    save(opt.decisions, dispositions)
+                    with self.assertRaisesRegex(ValueError,"base run"):
+                        review(area,state,c,pr,opt)
+                    dispositions[upstream_key]["base_run"] = f"{merged_default} run → broken"
                 for reference in (previous,broad):
                     dispositions[key] = dict(action="preexisting", evidence="same failure",base_run=f"{reference} run → broken")
                     save(opt.decisions, dispositions)

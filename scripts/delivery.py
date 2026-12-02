@@ -214,8 +214,9 @@ def assess(ids, filename, state=None, comparison_base=None):
         if record["action"] == "preexisting":
             need(ids[key].get("basis") == "regression" and not ids[key]["irrecoverable_data_loss"],
                  "Only a claimed regression without irrecoverable loss can be reclassified")
-            need(comparison_base and isinstance(record.get("base_run"), str) and masked_run(record["base_run"], comparison_base),
-                 "Supply the author's base run with the comparison SHA, command and observed failure")
+            reference = ids[key].get("base_run_sha", comparison_base)
+            need(reference and isinstance(record.get("base_run"), str) and masked_run(record["base_run"], reference),
+                 "Supply the author's base run with the reviewer's base SHA, command and observed failure")
         if record["action"] == "await_evidence":
             need(level == "blocker" and ids[key].get("required_outcome") and ids[key].get("criterion_quote"),
                  "Operator evidence must address a quoted ticket requirement")
@@ -253,7 +254,7 @@ def masked_run(evidence, sha, other_sha=None):
     return text if re.search(r"\w", text) else ""
 
 
-def scope_report(report, prior, base, head, fixed_inputs=()):
+def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None):
     report.setdefault("original_verdict", report["verdict"])
     kept = []
     noted = 0
@@ -263,9 +264,17 @@ def scope_report(report, prior, base, head, fixed_inputs=()):
         previous = prior.get(f.get("prior_id"))
         unfixed = (f.get("basis") == "unfixed" and f["method"] == "ran" and previous is not None
                    and f["trigger"].casefold().split() == previous["trigger"].casefold().split())
-        before = masked_run(f.get("base_run", ""), base, head)
-        after = masked_run(f.get("head_run", ""), head, base)
-        regression = f["basis"] == "regression" and f["method"] == "ran" and before and after and before != after
+        regression = False
+        if f["basis"] == "regression" and f["method"] == "ran":
+            for reference in dict.fromkeys((base, merged_default)):
+                if not reference or reference == head:
+                    continue
+                before = masked_run(f.get("base_run", ""), reference, head)
+                after = masked_run(f.get("head_run", ""), head, reference)
+                if before and after and before != after:
+                    f["base_run_sha"] = reference
+                    regression = True
+                    break
         if unfixed and f["prior_id"] in fixed_inputs:
             f["level"] = min(f["level"], fixed_inputs[f["prior_id"]]["level"], key=LEVELS.index)
         if not unfixed:
@@ -289,7 +298,9 @@ def scope_report(report, prior, base, head, fixed_inputs=()):
 def combine_reports(stage, reports, prior):
     """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
     def signature(f):
-        return tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
+        description = tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
+        # Disproving a regression on one reference does not disprove it on the other.
+        return description, f.get("base_run_sha")
     known = {}
     combined = {}
     blocker_reviewers = {}
@@ -356,6 +367,7 @@ def review(area, s, c, pr, opt):
     upstream = f"refs/remotes/origin/{s['branch']}"
     git("fetch", "--quiet", "origin", f"+refs/heads/{s['branch']}:{upstream}")
     upstream = git("rev-parse", upstream)
+    merged_default = git("merge-base", head, upstream)
     if old:
         base = old["head"]
         diff = repair_diff(base, head, upstream)
@@ -379,7 +391,7 @@ def review(area, s, c, pr, opt):
             stage = "late"
     else:
         stage = "broad"
-        base = git("merge-base", head, upstream)
+        base = merged_default
         diff = git("diff", "--no-ext-diff", base, head)
     regression_reference = base
     prior = dict(pending)
@@ -403,7 +415,7 @@ def review(area, s, c, pr, opt):
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
-    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Regression reference {regression_reference}. Head {head}. Issue: {json.dumps(context)}\n"
+    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Regression reference {regression_reference}. Head {head}. Merged default branch {merged_default}. Issue: {json.dumps(context)}\n"
               f"Earlier fixed inputs: {json.dumps({k: f['trigger'] for k, f in fixed_inputs.items()})}\nPrior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
@@ -413,7 +425,7 @@ def review(area, s, c, pr, opt):
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:
-            scope_report(response["report"], prior, regression_reference, head, fixed_inputs)
+            scope_report(response["report"], prior, regression_reference, head, fixed_inputs, merged_default)
         for finding in response.get("report", {}).get("findings", []):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
@@ -426,7 +438,7 @@ def review(area, s, c, pr, opt):
     if stage == "owner_check":
         need(all("report" in reports[name] for name in names), "The authorized repair needs a report from every configured reviewer")
     pending = combine_reports(stage, reports, prior)
-    entry = dict(stage=stage, base=base, regression_reference=regression_reference, head=head, decisions=decisions, reviewers=reports)
+    entry = dict(stage=stage, base=base, regression_reference=regression_reference, merged_default=merged_default, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":
         entry.update(cause=cause, checks=opt.checks)
     history.append(entry)
