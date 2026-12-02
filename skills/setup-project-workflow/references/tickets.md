@@ -4,7 +4,7 @@ Give each ticket one independently finishable behavior. Describe who benefits an
 
 - Write a handful of observable acceptance criteria. Specify evidence when the evidence itself is a deliverable. Let the implementer choose suitable tests.
 - Every acceptance criterion is something the implementer can demonstrate inside this ticket. Put notes, other tickets' work and owner actions below the list.
-- For free-form input, give representative requests that must work and specify the safe response to unclear or unsupported input.
+- For free-form input, give representative requests that must work and specify the safe response to unclear or unsupported input. For each question the product asks, state which answers count and what happens for any other answer.
 - Settle product rules before implementation, especially ordering, limits, recovery, and what the user sees when something fails.
 - Record blockers through the tracker’s dependency mechanism. Name scarce devices, credentials or owner decisions, when they will be available, and which result needs them.
 - Identify human acceptance using the project’s convention. Say what the owner should inspect. Split preparation from measurement only when each produces a useful result.

@@ -359,7 +359,7 @@ def review(area, s, c, pr, opt):
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
-    prompt = (f"{standard}\n{scope}\nBase {base}, head {head}. Issue: {json.dumps(context)}\n"
+    prompt = (f"{standard}\n{scope}\nDefault branch {upstream}. Comparison base {base}, head {head}. Issue: {json.dumps(context)}\n"
               f"Prior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
