@@ -104,3 +104,19 @@ class TrackerTest(TestCase):
             with patch("left_open.upsert"):
                 parent = write_rollup("a/b",1,None,rows)
             self.assertTrue(all("scope-lowered reviewer blocker" in row for row in parent[:2]))
+
+    def test_repeated_trigger_is_one_row_and_notes_fold_by_ticket(self):
+        from left_open import compact_rows, write_rollup
+        lines = ["[noted] Review concern: Say yes → shows help — evidence",
+                 "[minor] Review concern: Say YES → asks twice — evidence",
+                 "[noted] Review concern: Say no → shows help — evidence"]
+        rows = list(compact_rows("a/b", 3, 10, {"id": 55}, lines))
+        self.assertEqual(len(rows), 2)
+        self.assertIn("[minor]", rows[0])
+        self.assertIn("Details 1, 2", rows[0])
+        with patch("left_open.upsert") as update:
+            write_rollup("a/b", 1, None, rows)
+        body = update.call_args.args[-1]
+        self.assertEqual(body.count("<details>"), 1)
+        self.assertLess(body.index("[minor]"),body.index("<details>"))
+        self.assertLess(body.index("<details>"),body.index("[noted]"))

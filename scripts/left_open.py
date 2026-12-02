@@ -14,6 +14,8 @@ def line(value):
 
 def disposition_line(finding, d):
     suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
+    if d.get("suggestion"):
+        suggestion = f"Review concern: {finding['trigger']} → {suggestion}"
     detail = f"{line(suggestion)} — {line(d['evidence'])}"
     if d["action"] == "preexisting":
         detail += f" Base replay: {line(d['base_run'])}"
@@ -139,17 +141,26 @@ def row_prefix(repo, issue, pr):
 
 def compact_rows(repo, issue, pr, comment, lines):
     url = f"https://github.com/{repo}/issues/{issue}#issuecomment-{comment['id']}"
-    for index, value in enumerate(lines, 1):
+    grouped = {}
+    for index, value in enumerate(sorted(lines, key=item_priority), 1):
         accepted = value.startswith("Accepted by owner ")
         text = value.split(" — ", 1)[-1] if accepted else value
         level = re.search(r"\[(blocker|minor|noted)\]", text)
         label = level[1] if level else ("unverified" if value.startswith("Merged, unverified") else "noted")
         summary = text[level.end():].strip() if level else text
+        trigger = summary.partition("Review concern: ")[2].partition(" → ")[0]
         summary = summary.removeprefix("Review concern: ").split(" — ", 1)[0]
         if len(summary) > 110:
             summary = summary[:109].rstrip() + "…"
         status = "accepted by owner · " if accepted else ""
-        yield f"{row_prefix(repo,issue,pr)}[{label}] {status}{summary} [Details {index}]({url})"
+        key = ("trigger", " ".join(trigger.casefold().split())) if trigger else ("item", value)
+        row = f"{row_prefix(repo,issue,pr)}[{label}] {status}{summary}"
+        if key in grouped:
+            grouped[key][1].append(str(index))
+        else:
+            grouped[key] = (row, [str(index)])
+    for row, indices in grouped.values():
+        yield f"{row} [Details {', '.join(indices)}]({url})"
 
 
 def item_priority(value):
@@ -161,7 +172,18 @@ def item_priority(value):
 
 def write_rollup(repo, parent, old, rows):
     rows = sorted(set(rows), key=lambda row: (item_priority(row.partition(" — ")[2]), row))
-    body = "\n".join([MARKER, "### Left open", "", *rows])
+    visible = []
+    notes = {}
+    for row in rows:
+        ticket, _, item = row.partition(" — ")
+        if item.startswith("[noted]"):
+            issue = ticket.split("]", 1)[0].removeprefix("- [")
+            notes.setdefault(issue, []).append(row)
+        else:
+            visible.append(row)
+    for issue, group in notes.items():
+        visible.extend(["", "<details>", f"<summary>{issue} · {len(group)} notes</summary>", "", *group, "", "</details>"])
+    body = "\n".join([MARKER, "### Left open", "", *visible])
     if rows or old:
         upsert(repo, parent, old, body)
     return rows
