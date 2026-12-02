@@ -127,7 +127,7 @@ class ReviewSequenceTest(unittest.TestCase):
                         return {"error":"offline"}
                     if case == "minor_fixed" and name == "claude":
                         # Independent regression at each step, unlike the repeatedly unfixed blocker.
-                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"], basis="regression",base_run=git("rev-parse","HEAD^")+" open passed",head_run=pr["headRefOid"]+" open failed")]))
+                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"], basis="regression",base_run=head+" open passed",head_run=pr["headRefOid"]+" open failed")]))
                     if case=="final_blocker" and name=="claude":
                         return dict(report=dict(report["report"],findings=[dict(FINDING,basis="unfixed",prior_id="broad-claude-1")]))
                     return report if name=="claude" else OK
@@ -414,7 +414,7 @@ class OwnerRepairTest(unittest.TestCase):
             c["review"]["reviewers"] = names
             c["finish"] = "land"
             pr = dict(number=8,headRefOid=head,body="claims",url="url")
-            history = [dict(stage="check2", head=head, reviewers={}),
+            history = [dict(stage="broad", head=state["policy"], reviewers={}), dict(stage="check2", head=head, reviewers={}),
                        dict(stage="disposition",head=head, findings={"x":FINDING},
                             decisions={"x":dict(action="remaining", evidence="reproduced")})]
             save(area/"review.json",dict(state,pr=8,head=head,reviewed_head=head,checked_head=head,
@@ -443,3 +443,58 @@ class OwnerRepairTest(unittest.TestCase):
                 pr["headRefOid"] = change("product","unreviewed")
                 with self.assertRaises(ValueError):
                     review(area,state,c,pr,SimpleNamespace(decisions=None,checks="passed"))
+
+class FixedReferenceTest(unittest.TestCase):
+    def test_repairs_use_broad_head_and_remember_fixed_inputs(self):
+        from pack import config, save
+        from left_open import review_summary
+        for stage in ("check1", "check2", "owner_check"):
+            with self.subTest(stage=stage), fixture() as area:
+                git("switch", "-qc", "ticket")
+                broad = change("product", "broad")
+                previous = broad if stage == "check1" else change("product", "intermediate")
+                head = change("product", "repair")
+                first = dict(FINDING, trigger="first input")
+                second = dict(FINDING, trigger="second input")
+                fix = dict(action="fixed", evidence="ran", rule="valid response", paths=["product"])
+                history = [dict(stage="broad", head=broad, reviewers={})]
+                if stage != "check1":
+                    history.extend([dict(stage="disposition", findings={"first":first}, decisions={"first":fix}),
+                                    dict(stage="check1", base=broad, head=previous, reviewers={})])
+                save(area/"review.json",dict(pr=1, head=previous, history=history,
+                     look={"check1":"broad","check2":"check1","owner_check":"check2"}[stage],
+                     next="owner_repair" if stage=="owner_check" else "triage", pending={"second":second}))
+                save(area/"fix", {"second":fix})
+                def reviewer(name, prompt, *args):
+                    self.assertIn(f"Diff base {previous}. Regression reference {broad}. Head {head}",prompt)
+                    findings = [dict(FINDING, trigger="regression", basis="regression",
+                                     base_run=f"{broad} run → ok", head_run=f"{head} run → broken")]
+                    if stage != "check1":
+                        self.assertIn('"first": "first input"', prompt)
+                        findings += [dict(FINDING,trigger="temporary behavior",basis="regression",
+                                          base_run=f"{previous} run → ok", head_run=f"{head} run → broken"),
+                                     dict(first,basis="unfixed",prior_id="first")]
+                    return dict(report=dict(verdict="changes_required",findings=findings))
+                c = config(BASIC)
+                state = dict(issue=2, repo="a/b", revision="pack", policy=broad, branch="trunk")
+                opt = SimpleNamespace(decisions=area/"fix", checks="tests passed")
+                pr = dict(number=1,headRefOid=head,body="")
+                with patch("delivery.provider",side_effect=reviewer), patch("delivery.gh",return_value={"body":""}):
+                    result = review(area,state,c,pr,opt)
+                key = next(k for k,f in result["pending"].items() if f["trigger"]=="regression")
+                self.assertEqual(result["pending"][key]["level"],"blocker")
+                if stage=="check1":
+                    continue
+                self.assertEqual(result["pending"]["first"]["level"],"blocker")
+                lines, counts = review_summary(area,1,None)
+                self.assertEqual(counts["scope_lowered_blockers"],{"claude":1})
+                self.assertIn("temporary behavior", lines[0])
+                dispositions = {"first":dict(action="remaining", evidence="reproduced")}
+                for reference in (previous,broad):
+                    dispositions[key] = dict(action="preexisting", evidence="same failure",base_run=f"{reference} run → broken")
+                    save(opt.decisions, dispositions)
+                    if reference == previous:
+                        with self.assertRaisesRegex(ValueError,"base run"):
+                            review(area,state,c,pr,opt)
+                    else:
+                        self.assertEqual(review(area,state,c,pr,opt)["next"],"done")

@@ -176,7 +176,7 @@ def write_rollup(repo, parent, old, rows):
     notes = {}
     for row in rows:
         ticket, _, item = row.partition(" — ")
-        if item.startswith("[noted]"):
+        if item.startswith("[noted]") and not item.startswith("[noted] (scope-lowered reviewer blocker)"):
             issue = ticket.split("]", 1)[0].removeprefix("- [")
             notes.setdefault(issue, []).append(row)
         else:

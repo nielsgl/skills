@@ -247,7 +247,7 @@ def masked_run(evidence, sha, other_sha=None):
     return text if re.search(r"\w", text) else ""
 
 
-def scope_report(report, prior, base, head):
+def scope_report(report, prior, base, head, fixed_inputs=()):
     report.setdefault("original_verdict", report["verdict"])
     kept = []
     noted = 0
@@ -260,6 +260,8 @@ def scope_report(report, prior, base, head):
         before = masked_run(f.get("base_run", ""), base, head)
         after = masked_run(f.get("head_run", ""), head, base)
         regression = f["basis"] == "regression" and f["method"] == "ran" and before and after and before != after
+        if unfixed and f["prior_id"] in fixed_inputs:
+            f["level"] = "blocker"
         if not unfixed:
             f["prior_id"] = ""
             if not regression:
@@ -315,7 +317,7 @@ def review(area, s, c, pr, opt):
     if old and not changed and (old["next"] == "done" or opt.decisions is None):
         return old
     pending = old.get("pending", {})
-    comparison_base = next((h["base"] for h in reversed(old.get("history", [])) if h.get("base") and "reviewers" in h), None)
+    comparison_base = next((h.get("regression_reference", h["base"]) for h in reversed(old.get("history", [])) if h.get("base") and "reviewers" in h), None)
     decisions = assess(pending, opt.decisions, s, comparison_base)
     pending = dict(pending)
     for key, decision in decisions.items():
@@ -373,6 +375,18 @@ def review(area, s, c, pr, opt):
         stage = "broad"
         base = git("merge-base", head, upstream)
         diff = git("diff", "--no-ext-diff", base, head)
+    regression_reference = base
+    prior = dict(pending)
+    fixed_inputs = {}
+    if stage in {"check1", "check2", "owner_check"}:
+        regression_reference = next((entry["head"] for entry in history if entry["stage"] == "broad"), None)
+        need(regression_reference, "Cannot identify the commit examined by broad review")
+        for entry in history:
+            if entry["stage"] == "disposition":
+                for key, decision in entry["decisions"].items():
+                    if decision["action"] == "fixed":
+                        fixed_inputs[key] = entry["findings"][key]
+        prior.update(fixed_inputs)
     context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
@@ -383,8 +397,8 @@ def review(area, s, c, pr, opt):
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
-    prompt = (f"{standard}\n{scope}\nDefault branch {upstream}. Comparison base {base}, head {head}. Issue: {json.dumps(context)}\n"
-              f"Prior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
+    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Regression reference {regression_reference}. Head {head}. Issue: {json.dumps(context)}\n"
+              f"Earlier fixed inputs: {json.dumps({k: f['trigger'] for k, f in fixed_inputs.items()})}\nPrior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
     names = c["review"]["reviewers"]
@@ -393,7 +407,7 @@ def review(area, s, c, pr, opt):
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:
-            scope_report(response["report"], pending, base, head)
+            scope_report(response["report"], prior, regression_reference, head, fixed_inputs)
         for finding in response.get("report", {}).get("findings", []):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
@@ -403,8 +417,8 @@ def review(area, s, c, pr, opt):
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     if stage == "owner_check":
         need(all("report" in reports[name] for name in names), "The authorized repair needs a report from every configured reviewer")
-    pending = combine_reports(stage, reports, pending)
-    entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)
+    pending = combine_reports(stage, reports, prior)
+    entry = dict(stage=stage, base=base, regression_reference=regression_reference, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":
         entry.update(cause=cause, checks=opt.checks)
     history.append(entry)

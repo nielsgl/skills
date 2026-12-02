@@ -101,8 +101,11 @@ class TrackerTest(TestCase):
             self.assertIn(decision["base_run"]," ".join(lines))
             from left_open import compact_rows, write_rollup
             rows = list(compact_rows("a/b",2,17,{"id":55},lines))
-            with patch("left_open.upsert"):
+            with patch("left_open.upsert") as update:
                 parent = write_rollup("a/b",1,None,rows)
+            visible, folded = update.call_args.args[-1].split("<details>")
+            self.assertIn("scope-lowered reviewer blocker", visible)
+            self.assertNotIn("scope-lowered reviewer blocker", folded)
             self.assertTrue(all("scope-lowered reviewer blocker" in row for row in parent[:2]))
 
     def test_repeated_trigger_is_one_row_and_notes_fold_by_ticket(self):
