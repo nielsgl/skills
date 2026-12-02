@@ -459,7 +459,7 @@ class FixedReferenceTest(unittest.TestCase):
                 previous = broad if stage == "check1" else change("product", "intermediate")
                 head = change("product", "repair")
                 first = dict(FINDING, trigger="first input")
-                second = dict(FINDING, trigger="second input")
+                second = dict(FINDING, trigger="second input", level="minor")
                 fix = dict(action="fixed", evidence="ran", rule="valid response", paths=["product"])
                 history = [dict(stage="broad", head=broad, reviewers={})]
                 if stage != "check1":
@@ -473,6 +473,7 @@ class FixedReferenceTest(unittest.TestCase):
                     self.assertIn(f"Diff base {previous}. Regression reference {broad}. Head {head}",prompt)
                     findings = [dict(FINDING, trigger="regression", basis="regression",
                                      base_run=f"{broad} run → ok", head_run=f"{head} run → broken")]
+                    findings.append(dict(second,basis="unfixed",prior_id="second"))
                     if stage != "check1":
                         self.assertIn('"first": "first input"', prompt)
                         findings += [dict(FINDING,trigger="temporary behavior",basis="regression",
@@ -485,6 +486,7 @@ class FixedReferenceTest(unittest.TestCase):
                 pr = dict(number=1,headRefOid=head,body="")
                 with patch("delivery.provider",side_effect=reviewer), patch("delivery.gh",return_value={"body":""}):
                     result = review(area,state,c,pr,opt)
+                self.assertEqual(result["pending"]["second"]["level"], "minor")
                 key = next(k for k,f in result["pending"].items() if f["trigger"]=="regression")
                 self.assertEqual(result["pending"][key]["level"],"blocker")
                 if stage=="check1":
@@ -493,7 +495,8 @@ class FixedReferenceTest(unittest.TestCase):
                 lines, counts = review_summary(area,1,None)
                 self.assertEqual(counts["scope_lowered_blockers"],{"claude":1})
                 self.assertIn("temporary behavior", lines[0])
-                dispositions = {"first":dict(action="remaining", evidence="reproduced")}
+                dispositions = {"first":dict(action="remaining", evidence="reproduced"),
+                                "second":dict(action="listed", evidence="small effect")}
                 for reference in (previous,broad):
                     dispositions[key] = dict(action="preexisting", evidence="same failure",base_run=f"{reference} run → broken")
                     save(opt.decisions, dispositions)

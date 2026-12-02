@@ -267,7 +267,7 @@ def scope_report(report, prior, base, head, fixed_inputs=()):
         after = masked_run(f.get("head_run", ""), head, base)
         regression = f["basis"] == "regression" and f["method"] == "ran" and before and after and before != after
         if unfixed and f["prior_id"] in fixed_inputs:
-            f["level"] = "blocker"
+            f["level"] = min(f["level"], fixed_inputs[f["prior_id"]]["level"], key=LEVELS.index)
         if not unfixed:
             f["prior_id"] = ""
             if not regression:
