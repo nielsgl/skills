@@ -18,9 +18,9 @@ class TrackerTest(TestCase):
             self.assertEqual(counts["listed"], {"blocker":1,"minor":0,"noted":1})
             self.assertEqual(review_summary(area,17,None), (result, counts))
             self.assertEqual(len(result),2)
-            self.assertIn("Show elapsed time",result[1])
-            self.assertIn("#4",result[1])
-            self.assertIn("Current type meets the design",result[0])
+            self.assertIn("Show elapsed time",result[0])
+            self.assertIn("#4",result[0])
+            self.assertIn("Current type meets the design",result[1])
 
     def test_rollup_is_short_prioritized_and_links_to_resolution(self):
         from left_open import compact_rows, write_rollup
@@ -66,3 +66,41 @@ class TrackerTest(TestCase):
             self.assertEqual(len(reconcile_parent("a/b",1,["3","4"])),1)
             publish(dict(repo="a/b",issue=8),None,18,"pr",["Skipped extra color — outside design"])
             self.assertIn("outside design",rows[4]["body"])
+
+    def test_author_base_replay_lists_and_counts_lowered_blockers(self):
+        from types import SimpleNamespace
+        from delivery import review, combine_reports
+        from pack import read
+        from test_delivery import FINDING
+        with fixture() as area:
+            base, head = "a"*40, "b"*40
+            f = dict(FINDING, basis="regression", trigger="Open. Add. Save.")
+            lowered = dict(f, basis="new", level="noted", original_basis="regression",
+                           original_level="blocker", scope_lowered=True, trigger="Close")
+            reports = {"codex":{"report":{"findings":[f]}}, "claude":{"report":{"findings":[lowered]}}}
+            items = combine_reports("check1", reports, {})
+            old = dict(pr=17, head=head, reviewed_head=head, look="check1", next="triage",
+                       pending={"check1-codex-1":items["check1-codex-1"]},
+                       history=[dict(stage="check1", head=head, base=base, reviewers=reports),
+                                dict(stage="disposition", findings={"n":lowered}, decisions={"n":dict(action="listed",evidence="outside scope")})])
+            save(area/"review.json",old)
+            decision = dict(action="preexisting", base_run=f"{base} cart open add save → empty",
+                            evidence="The base and candidate both empty the cart.")
+            save(area/"decision",{"check1-codex-1":decision})
+            result = review(area,dict(repo="a/b",issue=2,revision="pack",policy=base),{},
+                            dict(number=17,headRefOid=head),SimpleNamespace(decisions=area/"decision"))
+            self.assertEqual(result["next"], "done")
+            history = read(area/"review.json")["history"]
+            self.assertEqual(history[0]["reviewers"]["codex"]["report"]["findings"][0]["basis"], "regression")
+            self.assertEqual(history[-1]["findings"]["check1-codex-1"]["basis"], "new")
+            save(area/"extra",[dict(suggestion="Minor cleanup",reason="optional")])
+            lines,counts = review_summary(area,17,area/"extra")
+            self.assertEqual(counts["scope_lowered_blockers"],{"codex":1,"claude":1})
+            self.assertEqual(counts["listed"]["noted"],3)
+            self.assertTrue(all("(scope-lowered reviewer blocker)" in s for s in lines[:2]))
+            self.assertIn(decision["base_run"]," ".join(lines))
+            from left_open import compact_rows, write_rollup
+            rows = list(compact_rows("a/b",2,17,{"id":55},lines))
+            with patch("left_open.upsert"):
+                parent = write_rollup("a/b",1,None,rows)
+            self.assertTrue(all("scope-lowered reviewer blocker" in row for row in parent[:2]))

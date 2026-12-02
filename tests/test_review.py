@@ -117,7 +117,7 @@ class RepairBasisTest(unittest.TestCase):
         for overrides, verdict in [({}, "changes_required"), ({"prior_id": "missing"}, "approve"),
                                    ({"method": "traced"}, "approve"), ({"trigger": "Add ten minutes"}, "approve")]:
             with self.subTest(overrides=overrides):
-                report = {"findings": [dict(finding, **overrides)]}
+                report = {"verdict":"changes_required", "findings": [dict(finding, **overrides)]}
                 scope_report(report, prior, "aaa", "bbb")
                 self.assertEqual(report["verdict"], verdict)
                 if verdict == "changes_required":
@@ -135,7 +135,7 @@ class RepairBasisTest(unittest.TestCase):
                     dict(old, basis="regression", prior_id="broad-1", trigger="two or three eggs",
                          base_run="aaa: two or three eggs → started seven minutes",head_run="bbb: two or three eggs → no timer"),
                     dict(old, basis="new",irrecoverable_data_loss=True,trigger="lost source file")]
-        report = {"findings":findings}
+        report = {"verdict":"changes_required", "findings":findings}
         scope_report(report, prior, "aaa","bbb")
         combined = combine_reports("check2",{"codex":{"report":report}},prior)
         self.assertEqual(combined["check2-codex-1"]["original_level"],"blocker")
@@ -143,3 +143,29 @@ class RepairBasisTest(unittest.TestCase):
         self.assertEqual(combined["broad-1"]["trigger"],"or maybe ten")
         self.assertEqual(combined["check2-codex-3"]["level"],"blocker")
         self.assertEqual(combined["check2-codex-4"]["level"],"blocker")
+
+    def test_command_evidence_for_a_three_step_trigger(self):
+        from delivery import scope_report, validate
+        from test_delivery import FINDING
+        trigger = 'Open a cart. Add A. Then save it.'
+        base, head = "1" * 40, "2" * 40
+        command = "cart open add:A save"
+        before = f"{base}: {command} → saved"
+        for base_run, head_run, level in [
+            (before, f"{head}: {command} → empty", "blocker"),
+            (before, f"{head}: {command} → saved", "noted"),
+            (before, "cart → empty", "noted"),
+            ("cart → saved", f"{head}: {command} → empty", "noted"),
+            (base, head, "noted"),
+            (before, f"{head}: `{command}`", "noted"),
+            (f"{base}: {command} →", f"{head}: {command} → empty", "noted"),
+        ]:
+            with self.subTest(head_run=head_run, base_run=base_run):
+                finding = dict(FINDING, basis="regression", trigger=trigger, base_run=base_run, head_run=head_run)
+                report = validate(dict(verdict="changes_required", verification_limits=[], findings=[finding]))
+                scope_report(report, {}, base, head)
+                item, = report["findings"]
+                self.assertEqual((item["original_basis"], item["original_level"]), ("regression","blocker"))
+                self.assertEqual(item["level"], level)
+                self.assertEqual(report["original_verdict"], "changes_required")
+                self.assertEqual(report["verdict"], "approve" if level == "noted" else "changes_required")

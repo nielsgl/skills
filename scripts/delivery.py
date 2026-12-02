@@ -44,13 +44,12 @@ def validate(report):
             else:
                 need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id","base_run","head_run","owner_check"})
                      and value in spec.get("enum", [value]), f"Invalid {key}")
-        item = item.copy()
+        item = dict(item, original_level=item["level"], original_basis=item["basis"])
         item["required_outcome"] = item["required_outcome"] and bool(item["criterion_quote"].strip())
         level = item["level"]
         if item["trigger_type"] == "forced":
             level = "blocker" if item["irrecoverable_data_loss"] else "noted"
         if level != item["level"]:
-            item["original_level"] = item["level"]
             item["level"] = level
         if level in counts:
             counts[level] += 1
@@ -58,7 +57,7 @@ def validate(report):
                 continue
         kept.append(item)
     verdict = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
-    return dict(verdict=verdict, findings=kept, verification_limits=limits,
+    return dict(verdict=verdict, original_verdict=report["verdict"], findings=kept, verification_limits=limits,
                 dropped={level: max(0, count - 5) for level, count in counts.items()})
 
 
@@ -180,15 +179,20 @@ def quotes_requirement(body, quote):
     return any(quote in candidate for candidate in candidates)
 
 
-def assess(ids, filename, state=None):
+def assess(ids, filename, state=None, comparison_base=None):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
-        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope", "listed", "remaining", "await_evidence"} and
+        need(isinstance(record, dict) and record.get("action") in {"fixed", "not_confirmed", "out_of_scope", "listed", "remaining", "await_evidence", "preexisting"} and
              isinstance(record.get("evidence"), str) and record["evidence"].strip(), "Explain each disposition")
         level = ids[key].get("level", "blocker")
         need(record["action"] != "listed" or level != "blocker", "Confirm or decline each blocker")
         need(record["action"] != "remaining" or level == "blocker", "Only blockers can require handoff")
+        if record["action"] == "preexisting":
+            need(ids[key].get("basis") == "regression" and not ids[key]["irrecoverable_data_loss"],
+                 "Only a claimed regression without irrecoverable loss can be reclassified")
+            need(comparison_base and isinstance(record.get("base_run"), str) and masked_run(record["base_run"], comparison_base),
+                 "Supply the author's base run with the comparison SHA, command and observed failure")
         if record["action"] == "await_evidence":
             need(level == "blocker" and ids[key].get("required_outcome") and ids[key].get("criterion_quote"),
                  "Operator evidence must address a quoted ticket requirement")
@@ -212,29 +216,41 @@ def assess(ids, filename, state=None):
     return decisions
 
 
-def run_matches(evidence, sha, trigger):
-    result = evidence.replace(sha, "").replace(trigger, "").strip(" :-–→")
-    return sha in evidence and trigger in evidence and bool(result)
+def masked_run(evidence, sha, other_sha=None):
+    """Leave commands and free-form results comparable across checkouts."""
+    if sha not in evidence:
+        return ""
+    text = evidence.replace(sha, "")
+    if other_sha:
+        text = text.replace(other_sha, "")
+    text = " ".join(text.split())
+    # A quoted command alone or an empty result after an arrow is not an observation.
+    if re.fullmatch(r"[\s:–-]*`[^`]+`[\s.]*", text) or text.endswith(("→", "->", "=>")):
+        return ""
+    return text if re.search(r"\w", text) else ""
 
 
 def scope_report(report, prior, base, head):
+    report.setdefault("original_verdict", report["verdict"])
     kept = []
     noted = 0
     for f in report["findings"]:
+        f.setdefault("original_basis", f["basis"])
+        f.setdefault("original_level", f["level"])
         previous = prior.get(f.get("prior_id"))
         unfixed = (f.get("basis") == "unfixed" and f["method"] == "ran" and previous is not None
                    and f["trigger"].casefold().split() == previous["trigger"].casefold().split())
-        regression = (f.get("basis") == "regression" and f["method"] == "ran"
-                      and run_matches(f.get("base_run", ""), base, f["trigger"])
-                      and run_matches(f.get("head_run", ""), head, f["trigger"]))
+        before = masked_run(f.get("base_run", ""), base, head)
+        after = masked_run(f.get("head_run", ""), head, base)
+        regression = f["basis"] == "regression" and f["method"] == "ran" and before and after and before != after
         if not unfixed:
             f["prior_id"] = ""
             if not regression:
                 f["basis"] = "new"
                 if f["level"] != "noted" and not f["irrecoverable_data_loss"]:
-                    f.setdefault("original_level", f["level"])
+                    f["scope_lowered"] = True
                     f["level"] = "noted"
-        if f["level"] == "noted":
+        if f["level"] == "noted" and not (f.get("scope_lowered") and f["original_level"] == "blocker"):
             noted += 1
             if noted > 5:
                 dropped = report.setdefault("dropped", {})
@@ -251,14 +267,22 @@ def combine_reports(stage, reports, prior):
         return tuple(f[k].strip().casefold() for k in ("location","trigger","consequence"))
     known = {}
     combined = {}
+    blocker_reviewers = {}
     for name, response in reports.items():
         for i, finding in enumerate(response.get("report", {}).get("findings", []), 1):
             key = finding.get("prior_id")
             if key not in prior:
                 key = known.get(signature(finding), f"{stage}-{name}-{i}")
             known[signature(finding)] = key
-            if key not in combined or LEVELS.index(finding["level"]) < LEVELS.index(combined[key]["level"]):
+            if finding["level"] == "blocker":
+                blocker_reviewers.setdefault(key, set()).add(name)
+            previous = combined.get(key)
+            if (previous is None or LEVELS.index(finding["level"]) < LEVELS.index(previous["level"])
+                    or (finding["level"] == previous["level"] == "noted" and finding.get("scope_lowered")
+                        and finding["original_level"] == "blocker")):
                 combined[key] = finding
+    for key, reviewers in blocker_reviewers.items():
+        combined[key] = dict(combined[key], blocker_reviewers=sorted(reviewers))
     return combined
 
 
@@ -271,7 +295,16 @@ def review(area, s, c, pr, opt):
     if old and not changed and (old["next"] == "done" or opt.decisions is None):
         return old
     pending = old.get("pending", {})
-    decisions = assess(pending, opt.decisions, s)
+    comparison_base = next((h["base"] for h in reversed(old.get("history", [])) if h.get("base") and "reviewers" in h), None)
+    decisions = assess(pending, opt.decisions, s, comparison_base)
+    pending = dict(pending)
+    for key, decision in decisions.items():
+        if decision["action"] == "preexisting":
+            finding = pending[key]
+            pending[key] = dict(finding, original_basis=finding.get("original_basis", finding["basis"]),
+                                original_level=finding.get("original_level", finding["level"]),
+                                basis="new", level="noted", scope_lowered=True)
+
     fixed = any(d["action"] == "fixed" for d in decisions.values())
     remaining = any(d["action"] == "remaining" for d in decisions.values())
     cause = getattr(opt, "cause", None)
@@ -446,6 +479,11 @@ def dispatch(entry, args):
             publish(state, issue.get("parent_issue_url"), opt.pr, result["pr"], opt.left_open)
         state["reported_open"] = bool(opt.left_open)
         result["review_counts"] = counts
+        if counts["scope_lowered_blockers"]:
+            result["scope_summary"] = [
+                f"{reviewer}: {count} reviewer blocker{'s' if count != 1 else ''} listed under the scope rule."
+                for reviewer, count in sorted(counts["scope_lowered_blockers"].items())
+            ]
         result["not_fixed"] = opt.left_open
         state["last_finish"] = dict(result, number=opt.pr, partial=opt.partial)
         if result["outcome"] == "waiting_for_human" and (c["finish"] == "land" or result.get("pending_checks")):

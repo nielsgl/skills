@@ -15,11 +15,15 @@ def line(value):
 def disposition_line(finding, d):
     suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
     detail = f"{line(suggestion)} — {line(d['evidence'])}"
+    if d["action"] == "preexisting":
+        detail += f" Base replay: {line(d['base_run'])}"
     if d.get("covering_issue"):
         detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
     elif d.get("exclusion"):
         detail += f" ({line(d['exclusion'])})"
-    original = f" (reviewer: {finding['original_level']})" if finding.get("original_level") else ""
+    original = f" (reviewer: {finding['original_level']})" if finding.get("original_level") and finding["original_level"] != finding.get("level") else ""
+    if finding.get("scope_lowered") and finding["original_level"] == "blocker":
+        original = " (scope-lowered reviewer blocker)"
     return f"[{finding.get('level', 'blocker')}]{original} {detail}"
 
 
@@ -29,7 +33,7 @@ def review_summary(area, pr, filename):
     suggestions = read(source) if filename or source.exists() else []
     need(isinstance(suggestions, list), "--not-fixed expects a JSON array")
     result = []
-    counts = dict(fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
+    counts = dict(scope_lowered_blockers={}, fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
     for item in suggestions:
         need(isinstance(item, dict), "Each suggestion needs a reason")
         level = item.get("level", "noted")
@@ -42,7 +46,13 @@ def review_summary(area, pr, filename):
         record = read(review)
         need(record["pr"] == pr, "Review belongs to another PR")
         final = {}
+        lowered = counts["scope_lowered_blockers"]
         for stage in record.get("history", []):
+            for name, response in stage.get("reviewers", {}).items():
+                n = sum(1 for f in response.get("report", {}).get("findings", [])
+                        if f.get("scope_lowered") and f.get("original_level") == "blocker")
+                if n:
+                    lowered[name] = lowered.get(name, 0) + n
             if stage["stage"] != "disposition":
                 continue
             for key, d in stage["decisions"].items():
@@ -54,11 +64,15 @@ def review_summary(area, pr, filename):
             if d["action"] == "fixed":
                 counts["fixed"][level] += 1
                 continue
+            if d["action"] == "preexisting" and finding["original_level"] == "blocker":
+                for reviewer in finding["blocker_reviewers"]:
+                    lowered[reviewer] = lowered.get(reviewer, 0) + 1
             result.append(disposition_line(finding, d))
     lines = list(dict.fromkeys(result))
     for entry in lines:
         level = entry.split("]", 1)[0][1:]
         counts["listed"][level] += 1
+    lines.sort(key=item_priority)
     return lines, counts
 
 
@@ -105,6 +119,7 @@ def publish(s, parent_url, pr, url, lines, detail=""):
     if old or lines or detail:
         body = [marker, detail or f"Tracked in {url}."]
         if lines:
+            lines = sorted(lines, key=item_priority)
             body.extend(["", "**Not fixed / unverified**", *[f"- {x}" for x in lines]])
         resolution = upsert(repo, issue, old, "\n".join(body)) or old
     if parent:
@@ -137,11 +152,15 @@ def compact_rows(repo, issue, pr, comment, lines):
         yield f"{row_prefix(repo,issue,pr)}[{label}] {status}{summary} [Details {index}]({url})"
 
 
+def item_priority(value):
+    if value.startswith("Accepted by owner "):
+        return 0
+    levels = ("[blocker]", "[unverified]", "[minor]", "[noted] (scope-lowered reviewer blocker)", "[noted]")
+    return next((i for i, label in enumerate(levels) if value.startswith(label)), len(levels))
+
+
 def write_rollup(repo, parent, old, rows):
-    levels = ("blocker", "unverified", "minor", "noted")
-    def priority(row):
-        return next((i for i, level in enumerate(levels) if f" — [{level}]" in row), len(levels)), row
-    rows = sorted(set(rows), key=priority)
+    rows = sorted(set(rows), key=lambda row: (item_priority(row.partition(" — ")[2]), row))
     body = "\n".join([MARKER, "### Left open", "", *rows])
     if rows or old:
         upsert(repo, parent, old, body)
