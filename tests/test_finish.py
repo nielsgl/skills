@@ -13,7 +13,7 @@ class CiTest(unittest.TestCase):
                                ([run, dict(run, run_number=10, conclusion="failure")], [job], False),
                                ([run, dict(run, run_number=10, pull_requests=[])], [job], False),
                                ([run], [], False), ([run], [dict(job, conclusion="skipped")], False)]:
-            with self.subTest(runs=runs, jobs=jobs), patch("finish.gh", side_effect=[dict(workflow_runs=runs), [dict(jobs=jobs)]]):
+            with self.subTest(runs=runs, jobs=jobs), patch("finish.time.sleep"), patch("finish.gh", side_effect=lambda *a: [dict(jobs=jobs)] if "--paginate" in a else dict(workflow_runs=runs)):
                 args = (dict(repo="a/b", branch="trunk"), dict(ci=dict(workflow="ci.yml", required_checks=["test"])),
                         dict(number=3, headRefOid="h"))
                 if ok:
@@ -50,3 +50,25 @@ class NoCiTest(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             finish(*args)
+
+class DelayedCiTest(unittest.TestCase):
+    def test_delayed_index_uses_branch_fallback_and_checks_exact_attempt(self):
+        state = dict(repo="a/b", branch="main")
+        config = dict(ci=dict(workflow="ci.yml", required_checks=["test"]))
+        pr = dict(number=7, headRefOid="candidate", headRefName="feature")
+        run = dict(id=19, head_sha="candidate", run_number=5, run_attempt=2, status="completed",
+                   conclusion="success", html_url="run", pull_requests=[
+                       dict(number=7, head=dict(sha="candidate"), base=dict(ref="main",sha="base"))])
+        empty = dict(workflow_runs=[])
+        for base in ("base", "other"):
+            responses = [empty, empty, empty, dict(workflow_runs=[dict(run,head_sha="stale"),run]),
+                         [dict(jobs=[dict(name="test", status="completed", conclusion="success")])]]
+            with patch("finish.time.sleep") as wait, patch("finish.gh", side_effect=responses) as api:
+                if base == "base":
+                    self.assertEqual(ci_status(state,config,pr,base), "run")
+                    self.assertIn("/attempts/2/jobs", api.call_args.args[-1])
+                else:
+                    with self.assertRaisesRegex(ValueError,"this base"):
+                        ci_status(state,config,pr,base)
+                wait.assert_called_once_with(30)
+                self.assertIn("branch=feature", api.call_args_list[1].args)

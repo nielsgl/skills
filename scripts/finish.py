@@ -1,21 +1,33 @@
 """Report a ready PR after the exact reviewed candidate passes expected CI jobs."""
+import time
+
 from pack import gh, need, read
 
 
 def ci_status(s, c, pr, base=None):
     repo = s["repo"]
     workflow = c["ci"]["workflow"]
-    runs = gh("api", "--method", "GET", f"repos/{repo}/actions/workflows/{workflow}/runs",
-              "-f", "event=pull_request", "-f", f"head_sha={pr['headRefOid']}", "-f", "per_page=100")
-    matched = [r for r in runs["workflow_runs"] if r["head_sha"] == pr["headRefOid"] and
-               (not r["pull_requests"] or any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"] for p in r["pull_requests"]))]
-    need(matched, "No matching pull-request CI run yet")
+    endpoint = f"repos/{repo}/actions/workflows/{workflow}/runs"
+    query = ("api", "--method", "GET", endpoint, "-f", "event=pull_request", "-f", "per_page=100")
+    for attempt in range(11):
+        runs = gh(*query, "-f", f"head_sha={pr['headRefOid']}")["workflow_runs"]
+        if not runs:
+            branch_filter = ("-f", f"branch={pr['headRefName']}") if pr.get("headRefName") else ()
+            runs = gh(*query, *branch_filter)["workflow_runs"]
+        matched = [r for r in runs if r["head_sha"] == pr["headRefOid"] and
+                   (not r["pull_requests"] or any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"]
+                                                  for p in r["pull_requests"]))]
+        if matched:
+            break
+        if attempt < 10:
+            time.sleep(30)
+    need(matched, "No matching pull-request CI run after five minutes")
     latest = max(matched, key=lambda r: (r["run_number"], r["run_attempt"]))
     need(latest["pull_requests"], "Latest CI run has no PR association; cannot verify the candidate")
     need(latest["status"] == "completed" and latest["conclusion"] == "success",
          f"CI {latest['status']}/{latest['conclusion']}: {latest['html_url']}")
     if base is not None:
-        need(any(p["number"] == pr["number"] and p["base"].get("sha") == base
+        need(any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"] and p["base"].get("sha") == base
                  and p.get("head", {}).get("sha") == pr["headRefOid"] for p in latest["pull_requests"]),
              "CI run does not identify this base and candidate; integrate the current base and rerun CI")
     pages = gh("api", "--paginate", "--slurp",
@@ -55,14 +67,17 @@ def finish(area, state, c, pr, opt):
     waiting = owner_evidence(area,state,c,pr,result,opt)
     if waiting:
         return waiting
-    checks = ci_status(state, c, pr) if c["ci"]["workflow"] else "unconfigured"
+    checks = ci_status(state, c, pr, pr["baseRefOid"]) if c["ci"]["workflow"] else "unconfigured"
     issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
     need(issue["state"] == "open", "Ticket no longer open")
     names = {label["name"] for label in issue["labels"]}
     human = c["labels"]["human"] in names
     # Refresh identity after waiting on GitHub. This stage has no merge side effects.
     from delivery import pr_info
-    need(pr_info(state, opt.pr, opt.partial)["headRefOid"] == result["head"], "Candidate moved")
+    refreshed = pr_info(state, opt.pr, opt.partial)
+    need(refreshed["headRefOid"] == result["head"], "Candidate moved")
+    if c["ci"]["workflow"]:
+        need(refreshed["baseRefOid"] == pr["baseRefOid"], "CI base moved during verification")
     return dict(outcome="waiting_for_human" if human else "ready_pr", pr=pr["url"], head=result["head"],
                 ci=checks, issue=opt.issue, pack=state["revision"], reviewed_head=result["reviewed_head"],
                 checked_head=result["checked_head"], change_size=result["change_size"])

@@ -107,7 +107,7 @@ def provider(name, prompt, timeout, settings):
 
 def pr_info(s, number, partial):
     pr = gh("pr", "view", str(number), "--repo", s["repo"], "--json",
-            "number,url,state,isDraft,headRefOid,headRepositoryOwner,isCrossRepository,baseRefName,body,closingIssuesReferences")
+            "number,url,state,isDraft,headRefOid,headRefName,baseRefOid,headRepositoryOwner,isCrossRepository,baseRefName,body,closingIssuesReferences")
     need(pr["state"] == "OPEN" and not pr["isDraft"] and not pr["isCrossRepository"]
          and pr["baseRefName"] == s["branch"], "Expected open, ready, same-repository PR to default branch")
     links = pr["closingIssuesReferences"]
