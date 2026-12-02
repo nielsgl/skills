@@ -309,3 +309,67 @@ class LandingTest(unittest.TestCase):
         self.assertEqual(result['acceptance']['ref'],'reply')
         self.assertIn('Accepted by owner',self.comments[0]['body'])
         self.assertIn('Merged, unverified',self.comments[0]['body'])
+
+    def exercise_updated_acceptance(self, kind):
+        from acceptance import remaining
+        from delivery import review
+        from test_delivery import FINDING, OK
+        self.proof.update(look="check2", remaining_blockers=True)
+        self.proof["history"].append(dict(stage="disposition", decisions={"B1":dict(action="remaining", evidence="ran")},
+                                          findings={"B1":FINDING}))
+        save(self.area/"review.json", self.proof)
+        original = self.head
+        items = {k:v["detail"] for k,v in remaining(self.proof).items()}
+        receipt = dict(owner="owner", head=original, ref="reply", items=items)
+        git("switch","-q","trunk")
+        conflict = kind == "conflict"
+        self.base = change("product" if conflict else "shared", "upstream")
+        git("push","-q","origin","trunk")
+        git("switch","-q","ticket")
+        self.tips = [self.base]*3
+        self.opt.accept_blockers = original
+        self.opt.approval_ref = "reply"
+        with patch("acceptance.verify",return_value=receipt) as verifier:
+            with self.assertRaisesRegex(ValueError,"Base moved"):
+                self.invoke()
+            if conflict:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    git("merge","--no-ff","trunk")
+                Path("product").write_text("candidate")
+                git("add","product")
+                git("commit","-qm","resolve conflict")
+            else:
+                git("merge","--no-ff","--no-edit","trunk")
+            if kind == "edit":
+                change("shared","ticket edit")
+            self.head = self.pr["headRefOid"] = git("rev-parse","HEAD")
+            self.tree = git("rev-parse","HEAD^{tree}")
+            opt = SimpleNamespace(decisions=None, checks="tests passed",
+                                  cause="failed-required-check" if kind=="edit" else "conflict-resolution")
+            # The conflict resolution must differ from Git's automatic merge tree.
+            with patch("delivery.provider",return_value=OK) as provider, patch("delivery.gh",return_value={"body":""}):
+                reviewed = review(self.area,self.s,self.c,dict(self.pr,body="changes"),opt)
+                stage = reviewed["history"][-1]["stage"]
+                self.assertEqual(stage, "carry_forward" if kind=="clean" else "landing_check")
+                self.assertEqual(provider.call_count, 0 if kind=="clean" else len(self.c["review"]["reviewers"]))
+            if kind != "clean":
+                self.opt.accept_blockers = self.opt.approval_ref = None
+            result = self.invoke()
+            verifier.assert_called_once()
+            if kind == "edit":
+                self.assertEqual(result["outcome"],"waiting_for_human")
+                self.assertIn(self.head,result["owner_prompt"])
+                self.assertEqual(self.merge_calls,0)
+            else:
+                self.assertEqual(result["outcome"],"merged")
+                self.assertEqual((result["accepted_head"],result["landed_head"]),(original,self.head))
+                self.assertEqual(result["acceptance"],receipt)
+
+    def test_acceptance_survives_clean_default_merge(self):
+        self.exercise_updated_acceptance("clean")
+
+    def test_acceptance_survives_reviewed_conflict_resolution(self):
+        self.exercise_updated_acceptance("conflict")
+
+    def test_ticket_edit_requires_new_acceptance(self):
+        self.exercise_updated_acceptance("edit")

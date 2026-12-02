@@ -5,7 +5,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from delivery import pr_info
+from delivery import only_upstream_merges, pr_info
 from finish import ci_status, qualifying_review, blocker_handoff, repair_available, owner_evidence
 from pack import git, gh, need, read, run, save
 
@@ -147,6 +147,31 @@ def view(s, number):
               "number,state,url,headRefOid,headRefName,isCrossRepository,mergeCommit,closingIssuesReferences,baseRefName")
 
 
+def carries_acceptance(review, accepted, upstream, reviewers):
+    """Trace qualified integration steps backwards to the owner's accepted head."""
+    head = review["head"]
+    if accepted not in git("rev-list", "--first-parent", head).splitlines():
+        return False
+    if not only_upstream_merges(accepted, head, upstream):
+        return False
+    cursor = head
+    for entry in reversed(review["history"]):
+        if entry["stage"] == "disposition":
+            continue
+        if entry["head"] != cursor:
+            return False
+        if entry["stage"] == "landing_check":
+            reports = entry["reviewers"]
+            if any(reports.get(name, {}).get("report", {}).get("verdict") != "approve" for name in reviewers):
+                return False
+        elif entry["stage"] != "carry_forward":
+            return False
+        cursor = entry["base"]
+        if cursor == accepted:
+            return True
+    return False
+
+
 def land(area, s, c, opt):
     record = area / f"land-{opt.pr}.json"
     current = view(s, opt.pr)
@@ -157,7 +182,7 @@ def land(area, s, c, opt):
         review = read(path) if path.exists() else {}
         receipt = review.get("blocker_acceptance")
         accept_head = getattr(opt, "accept_blockers", None)
-        if accept_head and not (proof and proof.get("acceptance", {}).get("head") == accept_head == current["headRefOid"]):
+        if accept_head and not (proof and proof.get("acceptance", {}).get("head") == accept_head and proof["head"] == current["headRefOid"]):
             review = qualifying_review(area, s, current)
             receipt = verify(s, c["owners"], current, review, accept_head, opt.approval_ref, repair=repair_available(review, c))
             review["blocker_acceptance"] = receipt
@@ -172,13 +197,20 @@ def land(area, s, c, opt):
     from acceptance import remaining, verify
     acceptance = review.get("blocker_acceptance")
     items = remaining(review)
-    if acceptance and (acceptance["head"] != pr["headRefOid"] or
-                       acceptance["items"] != {key: item["detail"] for key,item in items.items()}):
-        acceptance = None
     accept_head = getattr(opt, "accept_blockers", None)
+    approval_ref = opt.approval_ref
+    if acceptance and acceptance["head"] == accept_head and accept_head != pr["headRefOid"]:
+        # A retry may repeat the original invocation. Its reply was for blockers only.
+        accept_head = approval_ref = None
+    if acceptance and acceptance["items"] != {key: item["detail"] for key,item in items.items()}:
+        acceptance = None
+    if acceptance and acceptance["head"] != pr["headRefOid"]:
+        git("fetch", "--quiet", "origin", f"refs/heads/{s['branch']}")
+        if not carries_acceptance(review, acceptance["head"], git("rev-parse", "FETCH_HEAD"), c["review"]["reviewers"]):
+            acceptance = None
     if accept_head:
         need(review.get("remaining_blockers"), "No blocker handoff to accept")
-        acceptance = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref, repair=repair_available(review, c))
+        acceptance = verify(s, c["owners"], pr, review, accept_head, approval_ref, repair=repair_available(review, c))
         review["blocker_acceptance"] = acceptance
         save(area / "review.json", review)
     elif review.get("remaining_blockers") and not acceptance:
@@ -194,15 +226,15 @@ def land(area, s, c, opt):
     head = pr["headRefOid"]
     check_policy(s, c)
     waiting = dict(outcome="waiting_for_human", pr=pr["url"], head=head)
-    native_reply = opt.approval_ref == "latest" and c["landing"]["chat_approval"]
-    permission_ref = None if accept_head or native_reply else opt.approval_ref
+    native_reply = approval_ref == "latest" and c["landing"]["chat_approval"]
+    permission_ref = None if accept_head or native_reply else approval_ref
     if not permission(s, c, pr, permission_ref, chat):
         if not c["landing"]["chat_approval"]:
             return waiting
         waiting["owner_prompt"] = approval_prompt(pr)
-        if not opt.approval_ref or accept_head:
+        if not approval_ref or accept_head:
             return waiting
-        chat = chat_reply(s, c["owners"], pr, waiting["owner_prompt"], {APPROVE}, opt.approval_ref)
+        chat = chat_reply(s, c["owners"], pr, waiting["owner_prompt"], {APPROVE}, approval_ref)
     base = tip(s)
     git("fetch", "--quiet", "origin", f"refs/heads/{s['branch']}")
     need(git("rev-parse", "FETCH_HEAD") == base and git("merge-base", head, base) == base,
@@ -225,7 +257,10 @@ def land(area, s, c, opt):
         proof["owner_observation"] = observation
     need(tip(s) == base, "Base moved during checks; integrate, push and retry")
     if acceptance:
-        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref, repair=repair_available(review, c)) if accept_head else acceptance
+        if acceptance["head"] != head:
+            need(only_upstream_merges(acceptance["head"], head, base), "Default branch changed; retry finish")
+        proof.update(accepted_head=acceptance["head"], landed_head=head)
+        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, approval_ref, repair=repair_available(review, c)) if accept_head else acceptance
     save(record, proof)
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)
