@@ -50,6 +50,20 @@ class ProviderOptionsTest(unittest.TestCase):
                     self.assertIn(str(Path.cwd().resolve()),config["filesystem"]["denyWrite"])
                     self.assertIn("/fixture/.git",config["filesystem"]["denyWrite"])
 
+    def test_timeout_keeps_partial_streams_and_result(self):
+        from delivery import provider
+        from pathlib import Path
+        from subprocess import TimeoutExpired
+        from unittest.mock import patch
+        def expire(args, **kwargs):
+            Path(args[args.index("--output-last-message")+1]).write_text("partial message")
+            raise TimeoutExpired(args, 30, output=b"partial stdout", stderr=b"partial stderr")
+        with patch("delivery.subprocess.run", side_effect=expire):
+            result = provider("codex", "review", 30, {"model":"", "effort":""})
+        self.assertEqual(result["stdout"], "partial stdout")
+        self.assertEqual(result["stderr"], "partial stderr")
+        self.assertEqual(result["output"], "partial message")
+
     def test_sandbox_startup_failures_are_reported_without_retry(self):
         from delivery import provider
         from subprocess import CompletedProcess

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from uuid import uuid4
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 LEVELS = ("blocker", "minor", "noted")
@@ -118,7 +119,12 @@ def provider(name, prompt, timeout, settings):
             else:
                 models = list(parsed.get("modelUsage", {}))
             return {"report": validate(report), "observed_models": models}
-        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            def captured(value):
+                return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+            return {"error": f"{name} timed out after {timeout} seconds", "stdout": captured(exc.stdout),
+                    "stderr": captured(exc.stderr), "output": output.read_text(errors="replace") if output.exists() else ""}
+        except (OSError, ValueError, KeyError) as exc:
             return {"error": str(exc), "output": raw}
 
 
@@ -413,6 +419,8 @@ def review(area, s, c, pr, opt):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
                 finding["required_outcome"] = False
         response["settings"] = dict(c["review"][name], model=", ".join(response.get("observed_models", [])) or "unreported")
+    if any("error" in response for response in reports.values()):
+        save(area / f"{stage}-{head}-failed-{uuid4().hex}.json", reports)
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     if stage == "owner_check":

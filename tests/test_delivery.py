@@ -435,9 +435,13 @@ class OwnerRepairTest(unittest.TestCase):
             with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",side_effect=lambda n,*a: OK if len(names) > 1 and n==c["review"]["required"] else {"error":"offline"}):
                 with self.assertRaisesRegex(ValueError,"every configured reviewer|Required reviewer unavailable"):
                     review(area,state,c,pr,opt)
+            attempt, = area.glob("owner_check-*-failed-*.json")
+            failed = read(attempt)
             with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",return_value=OK) as providers:
                 result = review(area,state,c,pr,opt)
                 self.assertEqual(set(x.args[0] for x in providers.call_args_list), set(names))
+                self.assertTrue(any("error" in entry for entry in failed.values()))
+                self.assertEqual(read(attempt), failed)
                 self.assertEqual(qualifying_review(area,state,pr)["look"],"owner_check")
                 self.assertFalse(result["remaining_blockers"])
                 pr["headRefOid"] = change("product","unreviewed")
