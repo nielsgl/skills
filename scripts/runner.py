@@ -278,6 +278,8 @@ def main(args):
                         unverified.append((k, int(url.rsplit("/", 1)[1])))
                 elif state["latest"].get(k, {}).get("pr"):
                     state["latest"][k] = dict(outcome="unknown", reason="previously reported PR no longer verifies")
+                elif issue["state"] == "closed":
+                    state["latest"][k] = dict(outcome="closed", reason=issue.get("state_reason") or "GitHub supplied no close reason")
             for k, row in state["latest"].items():
                 worker = state["workers"].get(k, {})
                 rec = records.get(k, {})

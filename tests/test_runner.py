@@ -82,7 +82,15 @@ class RunnerCommandsTest(TestCase):
                 save(storage()/"4"/"run.json",dict(repo="a/b",issue=4,last_finish=dict(number=17,outcome="ready_pr",head="a",review_counts=counts)))
                 pr = dict(state="OPEN",isDraft=False,headRefOid="a",url="url",closingIssuesReferences=[dict(url=case.issues["4"]["html_url"])])
                 with patch("runner.gh",return_value=pr), patch("runner.reconcile_parent",return_value=["#4: a remaining item"]):
+                    for k, reason in [("5", "completed"), ("6", "not_planned")]:
+                        self.assertEqual(result["tickets"][k]["outcome"], "blocked")
+                        case.issues[k].update(state="closed", state_reason=reason)
                     final=main(["closeout","1"])
+                    self.assertEqual(final["earlier"], {"closed": 2})
+                    for k in ("5", "6"):
+                        self.assertEqual(final["tickets"][k]["outcome"], "closed")
+                        self.assertEqual(final["tickets"][k]["reason"], case.issues[k]["state_reason"])
+                    self.assertEqual(final["tickets"]["7"]["outcome"], "blocked")
                     self.assertEqual(set(final["batch"]), {"4"})
                     self.assertEqual(final["tickets"]["4"]["review_counts"],counts)
                     self.assertEqual(final["left_open"],["#4: a remaining item"])
