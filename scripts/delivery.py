@@ -402,7 +402,7 @@ def review(area, s, c, pr, opt):
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
     if stage == "owner_check":
-        need(all("report" in reports[name] for name in ("codex", "claude")), "The authorized repair needs both reviewer reports")
+        need(all("report" in reports[name] for name in names), "The authorized repair needs a report from every configured reviewer")
     pending = combine_reports(stage, reports, pending)
     entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":

@@ -395,7 +395,12 @@ class WorktreeTest(unittest.TestCase):
             self.assertFalse(checkout.exists())
 
 class OwnerRepairTest(unittest.TestCase):
-    def test_one_authorized_repair_needs_two_reports_and_a_reviewed_head(self):
+    def test_one_authorized_repair_needs_all_configured_reports(self):
+        for names in (["claude"], ["codex", "claude"]):
+            with self.subTest(reviewers=names):
+                self.check_owner_repair(names)
+
+    def check_owner_repair(self, names):
         from delivery import dispatch
         from pack import config, save, read
         from finish import qualifying_review
@@ -406,7 +411,7 @@ class OwnerRepairTest(unittest.TestCase):
             state = dict(repo="a/b",issue=4,revision="pack",policy=git("rev-parse","trunk"),
                          branch="trunk", worktree=str(Path.cwd()))
             c = config(BASIC)
-            c["review"]["reviewers"] = ["codex","claude"]
+            c["review"]["reviewers"] = names
             c["finish"] = "land"
             pr = dict(number=8,headRefOid=head,body="claims",url="url")
             history = [dict(stage="check2", head=head, reviewers={}),
@@ -427,12 +432,12 @@ class OwnerRepairTest(unittest.TestCase):
             decisions = area/"repair.json"
             save(decisions, {"x":dict(action="fixed",rule="rule",paths=["product"],evidence="ran")})
             opt = SimpleNamespace(decisions=decisions,checks="passed")
-            with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",side_effect=lambda n,*a: OK if n==c["review"]["required"] else {"error":"offline"}):
-                with self.assertRaisesRegex(ValueError,"both reviewer"):
+            with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",side_effect=lambda n,*a: OK if len(names) > 1 and n==c["review"]["required"] else {"error":"offline"}):
+                with self.assertRaisesRegex(ValueError,"every configured reviewer|Required reviewer unavailable"):
                     review(area,state,c,pr,opt)
             with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",return_value=OK) as providers:
                 result = review(area,state,c,pr,opt)
-                self.assertEqual(set(x.args[0] for x in providers.call_args_list), {"codex","claude"})
+                self.assertEqual(set(x.args[0] for x in providers.call_args_list), set(names))
                 self.assertEqual(qualifying_review(area,state,pr)["look"],"owner_check")
                 self.assertFalse(result["remaining_blockers"])
                 pr["headRefOid"] = change("product","unreviewed")

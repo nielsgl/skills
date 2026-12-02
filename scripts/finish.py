@@ -54,7 +54,7 @@ def qualifying_review(area, state, pr):
 
 
 def repair_available(review, c):
-    return not review.get("owner_repair") and set(c.get("review", {}).get("reviewers", [])) == {"codex", "claude"}
+    return not review.get("owner_repair") and bool(c.get("review", {}).get("reviewers"))
 
 
 def blocker_handoff(review, pr, c, accept=False):
