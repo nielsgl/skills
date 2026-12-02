@@ -42,16 +42,16 @@ class OwnerChatTest(TestCase):
                         return dict(type="event_msg",payload=dict(type="item_completed",thread_id=worker,item=item))
                     question = event("AgentMessage",final)
                     superseded = event("AgentMessage",prompt + "\nHold this merge.")
-                    repair_reply = event("UserMessage",REPAIR)
-                    answer = event("UserMessage",REPLY)
+                    repair_reply = event("UserMessage",REPAIR+"\n")
+                    answer = event("UserMessage",REPLY+"\n")
                     fake = event("UserMessage",REPLY,False)
                 else:
                     folder = Path(d)/".claude/projects/project"
                     log = folder/f"{worker}.jsonl"
                     question=dict(type="assistant",sessionId=worker,uuid="card",message=dict(content=[dict(type="text",text=final)]))
                     superseded=dict(question,message=dict(content=[dict(type="text",text=prompt + "\nHold this merge.")]))
-                    answer=dict(type="user",sessionId=worker,turnOrigin="human",uuid="reply",message=dict(content=REPLY))
-                    repair_reply=dict(answer,message=dict(content=REPAIR))
+                    answer=dict(type="user",sessionId=worker,turnOrigin="human",uuid="reply",message=dict(content=REPLY+"\n"))
+                    repair_reply=dict(answer,message=dict(content=REPAIR+"\n"))
                     fake=dict(answer,turnOrigin="sdk")
                 folder.mkdir(parents=True)
                 def write(*events):

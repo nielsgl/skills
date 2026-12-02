@@ -92,7 +92,7 @@ def delete_remote_branch(remote, branch, head):
     return "deleted"
 
 
-def closeout(s, pr, proof, resolution_comment=False, lines=()):
+def closeout(s, pr, proof, resolution_comment=False, lines=(), acceptance=None):
     links = pr["closingIssuesReferences"]
     need(pr["baseRefName"] == s["branch"] and len(links) == 1 and links[0]["number"] == s["issue"]
          and links[0]["url"].lower().endswith(f"/{s['repo']}/issues/{s['issue']}".lower()),
@@ -107,6 +107,10 @@ def closeout(s, pr, proof, resolution_comment=False, lines=()):
             result = dict(outcome="merged", merged=sha, url=pr["url"], **proof)
         else:
             result["reason"] = "The merged tree or parent differs from the checked combination."
+    if acceptance and acceptance["head"] == pr["headRefOid"] and "acceptance" not in result:
+        landed_tree = gh("api", f"repos/{s['repo']}/git/commits/{sha}")["tree"]["sha"]
+        if landed_tree == git("rev-parse", acceptance["head"] + "^{tree}"):
+            result["acceptance"] = acceptance
     issue = issue_data(s)
     lines = list(lines)
     accepted = result.get("acceptance")
@@ -147,7 +151,22 @@ def land(area, s, c, opt):
     record = area / f"land-{opt.pr}.json"
     current = view(s, opt.pr)
     if current["state"] == "MERGED":
-        return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))
+        from acceptance import remaining, verify
+        proof = read(record) if record.exists() else None
+        path = area / "review.json"
+        review = read(path) if path.exists() else {}
+        receipt = review.get("blocker_acceptance")
+        accept_head = getattr(opt, "accept_blockers", None)
+        if accept_head and not (proof and proof.get("acceptance", {}).get("head") == accept_head == current["headRefOid"]):
+            review = qualifying_review(area, s, current)
+            receipt = verify(s, c["owners"], current, review, accept_head, opt.approval_ref, repair=repair_available(review, c))
+            review["blocker_acceptance"] = receipt
+            save(path, review)
+        if receipt and (review.get("pr") != current["number"] or review.get("checked_head") != receipt["head"]
+                        or receipt["items"] != {k: v["detail"] for k, v in remaining(review).items()}):
+            receipt = None
+        return closeout(s, current, proof, c["landing"]["resolution_comment"],
+                        getattr(opt, "left_open", ()), acceptance=receipt)
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
     from acceptance import remaining, verify

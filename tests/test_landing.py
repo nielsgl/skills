@@ -291,3 +291,21 @@ class LandingTest(unittest.TestCase):
             save(self.area/"review.json",dict(self.proof,remaining_blockers=True))
             self.assertEqual(invoke()["outcome"],"waiting_for_human")
             self.assertEqual(self.merge_calls,0)
+
+    def test_external_merge_can_reconcile_acceptance_separately_from_checks(self):
+        from acceptance import remaining
+        self.proof['history'].append(dict(stage='disposition',decisions={'x':dict(action='remaining',evidence='ran')},
+                                          findings={'x':dict(trigger='open',consequence='lost')}))
+        detail = remaining(self.proof)['x']['detail']
+        self.proof['blocker_acceptance'] = dict(head=self.head,owner='owner',ref='reply',items={'x':detail})
+        save(self.area/'review.json', self.proof)
+        self.opt.left_open = [detail]
+        self.pr.update(state='MERGED',mergeCommit=dict(oid=change('product','different')))
+        self.assertNotIn('acceptance',self.invoke())
+        self.pr['mergeCommit']['oid'] = self.head
+        self.comments.clear()
+        result = self.invoke()
+        self.assertEqual(result['outcome'],'merged_unverified')
+        self.assertEqual(result['acceptance']['ref'],'reply')
+        self.assertIn('Accepted by owner',self.comments[0]['body'])
+        self.assertIn('Merged, unverified',self.comments[0]['body'])

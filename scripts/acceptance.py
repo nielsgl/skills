@@ -124,6 +124,8 @@ def chat_reply(state, owners, pr, prompt, replies, ref):
         for assistant, message_id, message, human in host_messages(stream, host, worker):
             if not assistant:
                 has_prompt = isinstance(previous, str) and ("\n" + previous.rstrip()).endswith("\n" + prompt)
+                if isinstance(message, str):
+                    message = message.strip()
                 matches = human and has_prompt and ref in {message_id, "latest"} and isinstance(message, str) and message in replies
                 authorized_ref = (message_id, message) if matches else None
             previous = message if assistant else None
