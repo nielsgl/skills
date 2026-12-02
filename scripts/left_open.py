@@ -18,7 +18,10 @@ def disposition_line(finding, d):
         suggestion = f"Review concern: {finding['trigger']} → {suggestion}"
     detail = f"{line(suggestion)} — {line(d['evidence'])}"
     if d["action"] == "preexisting":
-        detail += f" Base replay: {line(d['base_run'])}"
+        if "base_run" in d:
+            detail += f" Base replay: {line(d['base_run'])}"
+        else:
+            detail += f" Ticket replay: {line(d['ticket_run'])}. Earlier default replay: {line(d['earlier_default_run'])}"
     if d.get("covering_issue"):
         detail += f" (criterion “{line(finding['criterion_quote'])}”; #{d['covering_issue']}: “{line(d['covering_criterion'])}”)"
     elif d.get("exclusion"):

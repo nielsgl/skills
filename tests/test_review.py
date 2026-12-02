@@ -191,7 +191,7 @@ class RepairBasisTest(unittest.TestCase):
         for reviewer, sha in (("codex","aaa"),("claude","ccc")):
             finding = dict(FINDING, basis="regression", base_run=f"{sha} run → ok", head_run="bbb run → failed")
             report = dict(verdict="changes_required",findings=[finding])
-            scope_report(report, {}, "aaa", "bbb", merged_default="ccc")
+            scope_report(report, {}, "aaa", "bbb", merged_default="ccc", earlier_default="ddd")
             reports[reviewer] = dict(report=report)
         combined = combine_reports("check2",reports,{})
         self.assertEqual({f["base_run_sha"] for f in combined.values()}, {"aaa","ccc"})

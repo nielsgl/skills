@@ -478,7 +478,7 @@ class FixedReferenceTest(unittest.TestCase):
                      next="owner_repair" if stage=="owner_check" else "triage", pending={"second":second}))
                 save(area/"fix", {"second":fix})
                 def reviewer(name, prompt, *args):
-                    self.assertIn(f"Diff base {previous}. Regression reference {broad}. Head {head}",prompt)
+                    self.assertIn(f"Diff base {previous}. Ticket regression reference (T) {broad}. Head {head}",prompt)
                     findings = [dict(FINDING, trigger="regression", basis="regression",
                                      base_run=f"{broad} run → ok", head_run=f"{head} run → broken")]
                     self.assertIn(f"Merged default branch {merged_default}", prompt)
@@ -529,3 +529,66 @@ class FixedReferenceTest(unittest.TestCase):
                             review(area,state,c,pr,opt)
                     else:
                         self.assertEqual(review(area,state,c,pr,opt)["next"],"done")
+
+    def test_check2_default_branch_evidence_and_preexisting_routes(self):
+        from pack import config, save
+        from left_open import review_summary
+        cases = [
+            # E, T, D, head, default advanced, eligible for two-run disposition
+            ("absent", "absent", "right", "wrong", True, False),
+            ("old", "old", "new", "old", True, False),
+            ("right", "right", "right", "wrong", True, False),
+            ("right", "wrong", "right", "wrong", True, True),
+            ("right", "wrong", "right", "wrong", False, False),
+        ]
+        for e, t, d, h, advanced, eligible in cases:
+            with self.subTest(case=(e,t,d,h,advanced)), fixture() as area:
+                earlier = change("product", e)
+                git("push","-q","origin","trunk")
+                git("switch","-qc","ticket")
+                change("feature","new")
+                ticket = git("rev-parse","HEAD") if t==e else change("product",t)
+                previous = change("product","intermediate")
+                merged = earlier
+                if advanced:
+                    git("switch","-q","trunk")
+                    merged = change("other","arrived") if e==d else change("product",d)
+                    git("push","-q","origin","trunk")
+                    git("switch","-q","ticket")
+                    git("merge","--no-ff","-s","ours","--no-edit","trunk")
+                head = change("product",h)
+                history = [dict(stage="broad", head=ticket, reviewers={}),
+                           dict(stage="check1", base=ticket, head=previous, reviewers={})]
+                save(area/"review.json",dict(pr=1,head=previous,history=history,look="check1",
+                                             next="triage",pending={"prior":FINDING}))
+                opt = SimpleNamespace(decisions=area/"decision",checks="passed")
+                save(opt.decisions,{"prior":dict(action="fixed",rule="rule",paths=["product"],evidence="ran")})
+                state = dict(issue=2,repo="a/b",revision="pack",policy=earlier,branch="trunk")
+                c = config(BASIC)
+                pr = dict(number=1,headRefOid=head,body="")
+                def replay(sha):
+                    return f"git show {sha}:product → {git('show',sha+':product')}"
+                report = dict(verdict="changes_required",findings=[dict(FINDING, basis="regression",
+                              base_run=replay(merged),head_run=replay(head))])
+                with patch("delivery.provider",return_value=dict(report=report)) as provider, patch("delivery.gh",return_value={"body":""}):
+                    result = review(area,state,c,pr,opt)
+                self.assertIn(f"Earlier default branch {earlier}",provider.call_args.args[1])
+                entry = next(s for s in result["history"] if s["stage"]=="check2")
+                self.assertEqual((entry["earlier_default"],entry["merged_default"]), (earlier,merged))
+                if not advanced:
+                    self.assertFalse(result["pending"])
+                    self.assertEqual(review_summary(area,1,None)[1]["scope_lowered_blockers"],{"claude":1})
+                    continue
+                key, = result["pending"]
+                self.assertEqual(result["pending"][key]["level"],"blocker")
+                pair = dict(ticket_run=replay(ticket),earlier_default_run=replay(earlier))
+                for fields in ({"ticket_run":pair["ticket_run"]},{"earlier_default_run":pair["earlier_default_run"]},pair):
+                    save(opt.decisions,{key:dict(action="preexisting",evidence="compared results",**fields)})
+                    if eligible and fields==pair:
+                        self.assertEqual(review(area,state,c,pr,opt)["next"],"done")
+                        lines,counts = review_summary(area,1,None)
+                        self.assertEqual(counts["listed"]["noted"],1)
+                        self.assertTrue(all(run in lines[0] for run in pair.values()))
+                    else:
+                        with self.assertRaisesRegex(ValueError,"both replays"):
+                            review(area,state,c,pr,opt)

@@ -312,7 +312,7 @@ class LandingTest(unittest.TestCase):
 
     def exercise_updated_acceptance(self, kind):
         from acceptance import remaining
-        from delivery import review
+        from delivery import assess, review
         from test_delivery import FINDING, OK
         self.proof.update(look="check2", remaining_blockers=True)
         self.proof["history"].append(dict(stage="disposition", decisions={"B1":dict(action="remaining", evidence="ran")},
@@ -365,6 +365,12 @@ class LandingTest(unittest.TestCase):
                 key, = reviewed["pending"]
                 self.assertEqual(reviewed["pending"][key]["level"],"blocker")
                 opt.decisions = self.area/"decision"
+                # The single-run disposition still takes the D used by this landing finding.
+                entry = reviewed["history"][-1]
+                replay = dict(action="preexisting", evidence="author reproduced the failure on D",
+                              base_run=f"git show {self.base}:product → failed")
+                save(opt.decisions,{key:replay})
+                self.assertEqual(assess(reviewed["pending"],opt.decisions,self.s,entry)[key], replay)
                 save(opt.decisions,{key:dict(action="remaining",evidence="reproduced on integrated head")})
                 review(self.area,self.s,self.c,self.pr,opt)
             if kind != "clean":

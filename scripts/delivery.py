@@ -202,7 +202,21 @@ def quotes_requirement(body, quote):
     return any(quote in candidate for candidate in candidates)
 
 
-def assess(ids, filename, state=None, comparison_base=None):
+def matching_replay(replay, sha, original, original_sha):
+    """Compare the observed results when replaying the same input on another commit."""
+    if not isinstance(replay, str) or not sha or not original_sha:
+        return False
+    command, separator, result = replay.partition(" → ")
+    if not separator or not result.strip() or sha not in command or not re.search(r"\w", command.replace(sha, "")):
+        return False
+    original_command, separator, original_result = original.partition(" → ")
+    if separator:
+        return original_sha in original_command and result.strip() == original_result.strip()
+    # For free-form reviewer evidence, insert the result boundary in the same transcript.
+    return masked_run(command + " " + result, sha) == masked_run(original, original_sha)
+
+
+def assess(ids, filename, state=None, review_entry=None):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
@@ -214,9 +228,18 @@ def assess(ids, filename, state=None, comparison_base=None):
         if record["action"] == "preexisting":
             need(ids[key].get("basis") == "regression" and not ids[key]["irrecoverable_data_loss"],
                  "Only a claimed regression without irrecoverable loss can be reclassified")
-            reference = ids[key].get("base_run_sha", comparison_base)
-            need(reference and isinstance(record.get("base_run"), str) and masked_run(record["base_run"], reference),
-                 "Supply the author's base run with the reviewer's base SHA, command and observed failure")
+            entry = review_entry or {}
+            ticket = entry.get("regression_reference", entry.get("base"))
+            reference = ids[key].get("base_run_sha", ticket)
+            if "base_run" in record:
+                need(reference and isinstance(record["base_run"], str) and masked_run(record["base_run"], reference),
+                     "Supply the author's base run with the reviewer's base SHA, command and observed failure")
+            else:
+                earlier = entry.get("earlier_default")
+                need(earlier and ids[key].get("base_run_sha") and reference == entry.get("merged_default") and reference != earlier
+                     and matching_replay(record.get("ticket_run"), ticket, ids[key]["head_run"], entry["head"])
+                     and matching_replay(record.get("earlier_default_run"), earlier, ids[key]["base_run"], reference),
+                     "Supply both replays: the head failure on T and the reviewed D result on E, with SHA, command and result")
         if record["action"] == "await_evidence":
             need(level == "blocker" and ids[key].get("required_outcome") and ids[key].get("criterion_quote"),
                  "Operator evidence must address a quoted ticket requirement")
@@ -254,8 +277,9 @@ def masked_run(evidence, sha, other_sha=None):
     return text if re.search(r"\w", text) else ""
 
 
-def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None):
+def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None, earlier_default=None):
     report.setdefault("original_verdict", report["verdict"])
+    references = (base, merged_default) if earlier_default and earlier_default != merged_default else (base,)
     kept = []
     noted = 0
     for f in report["findings"]:
@@ -266,7 +290,7 @@ def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None
                    and f["trigger"].casefold().split() == previous["trigger"].casefold().split())
         regression = False
         if f["basis"] == "regression" and f["method"] == "ran":
-            for reference in dict.fromkeys((base, merged_default)):
+            for reference in dict.fromkeys(references):
                 if not reference or reference == head:
                     continue
                 before = masked_run(f.get("base_run", ""), reference, head)
@@ -334,8 +358,8 @@ def review(area, s, c, pr, opt):
     if old and not changed and (old["next"] == "done" or opt.decisions is None):
         return old
     pending = old.get("pending", {})
-    comparison_base = next((h.get("regression_reference", h["base"]) for h in reversed(old.get("history", [])) if h.get("base") and "reviewers" in h), None)
-    decisions = assess(pending, opt.decisions, s, comparison_base)
+    last_review = next((h for h in reversed(old.get("history", [])) if "reviewers" in h), {})
+    decisions = assess(pending, opt.decisions, s, last_review)
     pending = dict(pending)
     for key, decision in decisions.items():
         if decision["action"] == "preexisting":
@@ -405,6 +429,9 @@ def review(area, s, c, pr, opt):
                     if decision["action"] == "fixed":
                         fixed_inputs[key] = entry["findings"][key]
         prior.update(fixed_inputs)
+    earlier_default = git("merge-base", regression_reference, upstream)
+    default_advanced = merged_default != earlier_default
+    default_rule = "D is eligible only for a result gained since E." if default_advanced else "D equals E; use T alone."
     context = gh("issue", "view", str(s["issue"]), "--repo", s["repo"], "--json", "title,body")
     standard = (ROOT / "workflow/review-standard.md").read_text()
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
@@ -415,7 +442,7 @@ def review(area, s, c, pr, opt):
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
-    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Regression reference {regression_reference}. Head {head}. Merged default branch {merged_default}. Issue: {json.dumps(context)}\n"
+    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Ticket regression reference (T) {regression_reference}. Head {head}. Merged default branch {merged_default} (D). Earlier default branch {earlier_default} (E). {default_rule} Issue: {json.dumps(context)}\n"
               f"Earlier fixed inputs: {json.dumps({k: f['trigger'] for k, f in fixed_inputs.items()})}\nPrior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
@@ -425,7 +452,7 @@ def review(area, s, c, pr, opt):
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:
-            scope_report(response["report"], prior, regression_reference, head, fixed_inputs, merged_default)
+            scope_report(response["report"], prior, regression_reference, head, fixed_inputs, merged_default, earlier_default)
         for finding in response.get("report", {}).get("findings", []):
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
@@ -438,7 +465,7 @@ def review(area, s, c, pr, opt):
     if stage == "owner_check":
         need(all("report" in reports[name] for name in names), "The authorized repair needs a report from every configured reviewer")
     pending = combine_reports(stage, reports, prior)
-    entry = dict(stage=stage, base=base, regression_reference=regression_reference, merged_default=merged_default, head=head, decisions=decisions, reviewers=reports)
+    entry = dict(stage=stage, base=base, regression_reference=regression_reference, merged_default=merged_default, earlier_default=earlier_default, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":
         entry.update(cause=cause, checks=opt.checks)
     history.append(entry)
