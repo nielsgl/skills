@@ -9,6 +9,7 @@ from pack import need
 from left_open import disposition_line
 
 REPLY = "Merge this commit with those findings accepted."
+REPAIR = "Repair these blockers and run one more check."
 
 
 def remaining(review):
@@ -30,13 +31,17 @@ def short(value, limit):
     return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
 
 
-def card(pr, items):
+def card(pr, items, *, repair=True, accept=True):
     # Bind approval to the complete text even when the visible summaries are clipped.
     digest = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
-    lines = [f"Accept the following blockers ({digest}) and merge {pr['url']} at {pr['headRefOid']}?"]
+    lines = [f"Choose how to resolve the following blockers ({digest}) on {pr['url']} at {pr['headRefOid']}?"]
     for key, item in sorted(items.items()):
         lines.append(f"- {short(key, 36)}: {short(item['trigger'], 80)} → {short(item['consequence'], 80)}")
-    return "\n".join([*lines, "", f"To accept all of them, reply: {REPLY}"])
+    if accept:
+        lines.extend(["", f"To accept all of them and merge, reply: {REPLY}"])
+    if repair:
+        lines.extend(["", f"To authorize one repair and one check, reply: {REPAIR}"])
+    return "\n".join(lines)
 
 
 def host_messages(log, host, worker):
@@ -69,11 +74,11 @@ def host_messages(log, host, worker):
                     yield False, event["uuid"], content, event.get("turnOrigin") == "human" and not event.get("isMeta")
 
 
-def verify(state, owners, pr, review, head, ref):
+def verify(state, owners, pr, review, head, ref, *, reply=REPLY, repair=True, accept=True):
     need(head == pr["headRefOid"] == review["checked_head"], "Acceptance requires the exact reviewed head")
     items = remaining(review)
     need(items, "No confirmed blockers to accept")
-    receipt = chat_reply(state, owners, pr, card(pr, items), {REPLY}, ref)
+    receipt = chat_reply(state, owners, pr, card(pr, items, repair=repair, accept=accept), {reply}, ref)
     receipt["items"] = {key: item["detail"] for key, item in items.items()}
     return receipt
 

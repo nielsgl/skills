@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import json
 
 import test_config
-from acceptance import REPLY, card, verify, remaining
+from acceptance import REPAIR, REPLY, card, verify, remaining
 
 
 class OwnerChatTest(TestCase):
@@ -42,6 +42,7 @@ class OwnerChatTest(TestCase):
                         return dict(type="event_msg",payload=dict(type="item_completed",thread_id=worker,item=item))
                     question = event("AgentMessage",final)
                     superseded = event("AgentMessage",prompt + "\nHold this merge.")
+                    repair_reply = event("UserMessage",REPAIR)
                     answer = event("UserMessage",REPLY)
                     fake = event("UserMessage",REPLY,False)
                 else:
@@ -50,11 +51,16 @@ class OwnerChatTest(TestCase):
                     question=dict(type="assistant",sessionId=worker,uuid="card",message=dict(content=[dict(type="text",text=final)]))
                     superseded=dict(question,message=dict(content=[dict(type="text",text=prompt + "\nHold this merge.")]))
                     answer=dict(type="user",sessionId=worker,turnOrigin="human",uuid="reply",message=dict(content=REPLY))
+                    repair_reply=dict(answer,message=dict(content=REPAIR))
                     fake=dict(answer,turnOrigin="sdk")
                 folder.mkdir(parents=True)
                 def write(*events):
                     log.write_text("".join(json.dumps(e)+"\n" for e in events))
                 with patch.dict("os.environ",{"CODEX_THREAD_ID":worker if host=="codex" else "", "CLAUDE_SESSION_ID":worker}):
+                    write(question,repair_reply)
+                    self.assertEqual(verify(state,["owner"],pr,review,pr["headRefOid"],"latest",reply=REPAIR)["reply"],REPAIR)
+                    with self.assertRaises(ValueError):
+                        verify(state,["owner"],pr,review,pr["headRefOid"],"latest")
                     write(question,answer)
                     def check(head=pr["headRefOid"], ref="reply", owners=("owner",)):
                         return verify(state,owners,pr,review,head,ref)

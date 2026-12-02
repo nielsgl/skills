@@ -54,16 +54,25 @@ def qualifying_review(area, state, pr):
     return result
 
 
-def blocker_handoff(review, pr):
-    return dict(outcome="waiting_for_human", reason="Confirmed blocker remains after final check",
+def repair_available(review, c):
+    return not review.get("owner_repair") and set(c.get("review", {}).get("reviewers", [])) == {"codex", "claude"}
+
+
+def blocker_handoff(review, pr, c, accept=False):
+    from acceptance import card, remaining
+    result = dict(outcome="waiting_for_human", reason="Confirmed blocker remains after final check",
                 pr=pr["url"], head=pr["headRefOid"], reviewed_head=review["reviewed_head"],
                 checked_head=review["checked_head"], change_size=review["change_size"])
+    repair = repair_available(review, c)
+    if remaining(review) and (accept or repair):
+        result["owner_prompt"] = card(pr, remaining(review), repair=repair, accept=accept)
+    return result
 
 
 def finish(area, state, c, pr, opt):
     result = qualifying_review(area, state, pr)
     if result.get("remaining_blockers"):
-        return blocker_handoff(result, pr)
+        return blocker_handoff(result, pr, c)
     waiting = owner_evidence(area,state,c,pr,result,opt)
     if waiting:
         return waiting

@@ -273,7 +273,8 @@ def main(args):
                     if outcome == "waiting_for_human":
                         receipt = records[k].get("last_finish", {})
                         state["latest"][k].update(reason=receipt.get("reason", "Owner approval required"),
-                                                 pending_checks=receipt.get("pending_checks", {}))
+                                                 pending_checks=receipt.get("pending_checks", {}),
+                                                 owner_prompt=receipt.get("owner_prompt"))
                     if outcome == "merged_unverified":
                         unverified.append((k, int(url.rsplit("/", 1)[1])))
                 elif state["latest"].get(k, {}).get("pr"):

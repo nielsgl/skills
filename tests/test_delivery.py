@@ -393,3 +393,48 @@ class WorktreeTest(unittest.TestCase):
             self.assertEqual(config(BASIC)["landing"]["keep"], [])
             self.assertIn("Removed", cleanup(state, head))
             self.assertFalse(checkout.exists())
+
+class OwnerRepairTest(unittest.TestCase):
+    def test_one_authorized_repair_needs_two_reports_and_a_reviewed_head(self):
+        from delivery import dispatch
+        from pack import config, save, read
+        from finish import qualifying_review
+        from acceptance import REPAIR
+        with fixture() as area:
+            git("switch","-qc","ticket")
+            head = change("product","candidate")
+            state = dict(repo="a/b",issue=4,revision="pack",policy=git("rev-parse","trunk"),
+                         branch="trunk", worktree=str(Path.cwd()))
+            c = config(BASIC)
+            c["review"]["reviewers"] = ["codex","claude"]
+            c["finish"] = "land"
+            pr = dict(number=8,headRefOid=head,body="claims",url="url")
+            history = [dict(stage="check2", head=head, reviewers={}),
+                       dict(stage="disposition",head=head, findings={"x":FINDING},
+                            decisions={"x":dict(action="remaining", evidence="reproduced")})]
+            save(area/"review.json",dict(state,pr=8,head=head,reviewed_head=head,checked_head=head,
+                                         next="done",look="check2",history=history,remaining_blockers=True))
+            args = ["8","--issue","4","--authorize-repair",head,"--approval-ref","latest"]
+            with patch("delivery.storage",return_value=area), patch("delivery.ticket",return_value=(area,state,c)), patch(
+                "delivery.pr_info",return_value=pr), patch("acceptance.chat_reply",return_value={"reply":REPAIR}) as reply:
+                dispatch("review",args)
+                self.assertEqual(reply.call_args.args[-2], {REPAIR})
+                with self.assertRaises(ValueError):
+                    dispatch("review",args)
+            with self.assertRaises(ValueError):
+                qualifying_review(area,state,pr)
+            pr["headRefOid"] = change("product","repaired")
+            decisions = area/"repair.json"
+            save(decisions, {"x":dict(action="fixed",rule="rule",paths=["product"],evidence="ran")})
+            opt = SimpleNamespace(decisions=decisions,checks="passed")
+            with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",side_effect=lambda n,*a: OK if n==c["review"]["required"] else {"error":"offline"}):
+                with self.assertRaisesRegex(ValueError,"both reviewer"):
+                    review(area,state,c,pr,opt)
+            with patch("delivery.gh",return_value={"body":""}), patch("delivery.provider",return_value=OK) as providers:
+                result = review(area,state,c,pr,opt)
+                self.assertEqual(set(x.args[0] for x in providers.call_args_list), {"codex","claude"})
+                self.assertEqual(qualifying_review(area,state,pr)["look"],"owner_check")
+                self.assertFalse(result["remaining_blockers"])
+                pr["headRefOid"] = change("product","unreviewed")
+                with self.assertRaises(ValueError):
+                    review(area,state,c,pr,SimpleNamespace(decisions=None,checks="passed"))

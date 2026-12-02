@@ -309,6 +309,9 @@ def review(area, s, c, pr, opt):
     head = pr["headRefOid"]
     need(not old or old["pr"] == pr["number"], "Existing review belongs to another PR")
     changed = bool(old and head != old["head"])
+    authorized = old.get("next") == "owner_repair"
+    if authorized:
+        need(changed and opt.decisions and opt.checks.strip(), "Commit the authorized repair and supply its dispositions and checks")
     if old and not changed and (old["next"] == "done" or opt.decisions is None):
         return old
     pending = old.get("pending", {})
@@ -325,8 +328,8 @@ def review(area, s, c, pr, opt):
     fixed = any(d["action"] == "fixed" for d in decisions.values())
     remaining = any(d["action"] == "remaining" for d in decisions.values())
     cause = getattr(opt, "cause", None)
-    final = old.get("look") in {"check2", "late", "landing_check"}
-    need(not fixed or (changed and not final), "A fix needs a changed commit before the final check")
+    final = old.get("look") in {"check2", "late", "landing_check", "owner_check"}
+    need(not fixed or (changed and (not final or authorized)), "A fix needs a changed commit before the final check")
     need(not remaining or final, "Fix confirmed blockers before the final check")
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
                   pr=pr["number"], head=head, pending={})
@@ -338,6 +341,8 @@ def review(area, s, c, pr, opt):
             result.setdefault("owner_checks", {})[key] = pending[key]["criterion_quote"] + " — " + decision["evidence"]
     if remaining:
         result["remaining_blockers"] = True
+    if authorized:
+        need(fixed and not remaining, "Repair the authorized blockers before the extra check")
     if old and not changed:
         return qualify(path, result)
     upstream = f"refs/remotes/origin/{s['branch']}"
@@ -351,8 +356,10 @@ def review(area, s, c, pr, opt):
             result["carry_base"] = upstream
             history.append(dict(stage="carry_forward", base=base, head=head))
             return qualify(path, result)
-        if final:
-            need(old["look"] != "landing_check" and cause, "No ticket edits after the final check without an unused landing repair")
+        if authorized:
+            stage = "owner_check"
+        elif final:
+            need(old["look"] not in {"landing_check","owner_check"} and cause, "No ticket edits after the final check without an unused landing repair")
             need(opt.checks.strip(), "Give the failed check or conflict and the new check results via --checks")
             if cause == "conflict-resolution":
                 need(only_upstream_merges(base, head, upstream), "Expected a default-branch merge resolution")
@@ -394,6 +401,8 @@ def review(area, s, c, pr, opt):
         response["settings"] = dict(c["review"][name], model=", ".join(response.get("observed_models", [])) or "unreported")
     save(area / f"{stage}-{head}-reports.json", reports)
     need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
+    if stage == "owner_check":
+        need(all("report" in reports[name] for name in ("codex", "claude")), "The authorized repair needs both reviewer reports")
     pending = combine_reports(stage, reports, pending)
     entry = dict(stage=stage, base=base, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":
@@ -456,6 +465,7 @@ def dispatch(entry, args):
     parser.add_argument("pr", type=int)
     parser.add_argument("--issue", required=True, type=int)
     parser.add_argument("--observation-ref", help="worker-chat reply confirming the recorded operator check")
+    parser.add_argument("--authorize-repair", metavar="FULL_SHA")
     parser.add_argument("--accept-blockers", metavar="FULL_SHA", help="accept the specific confirmed blockers in the owner reply")
     parser.add_argument("--approval-ref", help="trusted host reference to the owner reply approving this candidate")
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
@@ -475,6 +485,27 @@ def dispatch(entry, args):
             return state["terminal"]
         need(Path(git("rev-parse", "--show-toplevel")).resolve() == Path(state["worktree"]).resolve(),
              "Use the dedicated ticket worktree returned by begin")
+        if opt.authorize_repair:
+            from acceptance import REPAIR, verify
+            from finish import qualifying_review, repair_available
+            need(entry == "review" and opt.approval_ref and not state.get("terminal"), "Authorize repair in the active worker chat")
+            pr = pr_info(state, opt.pr, opt.partial)
+            record = qualifying_review(area, state, pr)
+            need(record.get("remaining_blockers") and repair_available(record, c), "No available owner repair")
+            record["owner_repair"] = verify(state, c["owners"], pr, record, opt.authorize_repair,
+                                            opt.approval_ref, reply=REPAIR, accept=c["finish"] == "land" and not opt.partial)
+            pending = {}
+            for entry_record in record["history"]:
+                if entry_record["stage"] == "disposition":
+                    for key, decision in entry_record["decisions"].items():
+                        if decision["action"] == "remaining":
+                            pending[key] = entry_record["findings"][key]
+                        else:
+                            pending.pop(key, None)
+            record.update(next="owner_repair", pending=pending, remaining_blockers=False)
+            record.pop("blocker_acceptance", None)
+            save(area / "review.json", record)
+            return record
         if entry == "review":
             return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
         from left_open import review_summary, publish
@@ -503,7 +534,7 @@ def dispatch(entry, args):
             ]
         result["not_fixed"] = opt.left_open
         state["last_finish"] = dict(result, number=opt.pr, partial=opt.partial)
-        if result["outcome"] == "waiting_for_human" and (c["finish"] == "land" or result.get("pending_checks")):
+        if result["outcome"] == "waiting_for_human" and (c["finish"] == "land" or result.get("pending_checks") or result.get("owner_prompt")):
             save(shared / "run.json", state)
             return result
         state.update(worker=None, released=True)

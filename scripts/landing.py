@@ -6,7 +6,7 @@ import sys
 from urllib.parse import quote
 
 from delivery import pr_info
-from finish import ci_status, qualifying_review, blocker_handoff, owner_evidence
+from finish import ci_status, qualifying_review, blocker_handoff, repair_available, owner_evidence
 from pack import git, gh, need, read, run, save
 
 
@@ -150,7 +150,7 @@ def land(area, s, c, opt):
         return closeout(s, current, read(record) if record.exists() else None, c["landing"]["resolution_comment"], getattr(opt, "left_open", ()))
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
-    from acceptance import card, remaining, verify
+    from acceptance import remaining, verify
     acceptance = review.get("blocker_acceptance")
     items = remaining(review)
     if acceptance and (acceptance["head"] != pr["headRefOid"] or
@@ -159,14 +159,11 @@ def land(area, s, c, opt):
     accept_head = getattr(opt, "accept_blockers", None)
     if accept_head:
         need(review.get("remaining_blockers"), "No blocker handoff to accept")
-        acceptance = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref)
+        acceptance = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref, repair=repair_available(review, c))
         review["blocker_acceptance"] = acceptance
         save(area / "review.json", review)
     elif review.get("remaining_blockers") and not acceptance:
-        result = blocker_handoff(review, pr)
-        if items:
-            result["owner_prompt"] = card(pr, items)
-        return result
+        return blocker_handoff(review, pr, c, accept=True)
     from acceptance import APPROVE, OBSERVED, approval_prompt, chat_reply
     waiting = owner_evidence(area,s,c,pr,review,opt)
     if waiting:
@@ -209,7 +206,7 @@ def land(area, s, c, opt):
         proof["owner_observation"] = observation
     need(tip(s) == base, "Base moved during checks; integrate, push and retry")
     if acceptance:
-        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref) if accept_head else acceptance
+        proof["acceptance"] = verify(s, c["owners"], pr, review, accept_head, opt.approval_ref, repair=repair_available(review, c)) if accept_head else acceptance
     save(record, proof)
     run("gh", "pr", "merge", str(opt.pr), "--repo", s["repo"], "--squash", "--match-head-commit", head)
     current = view(s, opt.pr)
