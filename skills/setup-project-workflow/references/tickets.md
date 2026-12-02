@@ -3,9 +3,13 @@
 Give each ticket one independently finishable behavior. Describe who benefits and what they can observe when it works. Link the relevant parent PRD section and decisions.
 
 - Write a handful of observable acceptance criteria. Specify evidence when the evidence itself is a deliverable. Let the implementer choose suitable tests.
+- Every acceptance criterion is something the implementer can demonstrate inside this ticket. Put notes, other tickets' work and owner actions below the list.
 - For free-form input, give representative requests that must work and specify the safe response to unclear or unsupported input.
 - Settle product rules before implementation, especially ordering, limits, recovery, and what the user sees when something fails.
 - Record blockers through the tracker’s dependency mechanism. Name scarce devices, credentials or owner decisions, when they will be available, and which result needs them.
 - Identify human acceptance using the project’s convention. Say what the owner should inspect. Split preparation from measurement only when each produces a useful result.
+- Use human-review only when the owner must approve the change before it merges and can judge it from the PR's evidence. Give an owner check that needs a device, a deployment or other merged tickets its own owner ticket, blocked by what it needs.
+- When a check needs two tickets, block one on the other and give the check to the later one. Never assign work by landing order.
+- Trace each ticket forward. When it replaces shared behavior, creates a shared record or sets up a deployment, state what must keep working and what later tickets need from it.
 
-Name the likely areas affected when breaking down a PRD. Order tickets with shared behavior or prerequisites. Shared filenames alone need no ordering. Mark a scarce prerequisite that prevents implementation as needs-operator. Human acceptance after implementation uses the separate human-review label. Record any combined-system evidence that still needs collecting at PRD closeout.
+Name the likely areas affected when breaking down a PRD. Order tickets with shared behavior or prerequisites. Shared filenames alone need no ordering. Mark a scarce prerequisite that prevents implementation as needs-operator. Record any combined-system evidence that still needs collecting at PRD closeout.
