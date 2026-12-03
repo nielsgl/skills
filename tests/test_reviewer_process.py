@@ -16,6 +16,22 @@ from reviewer_process import run_reviewer, scratch_processes
 
 
 class ReviewerProcessTest(unittest.TestCase):
+    def test_cleanup_inspection_errors_preserve_provider_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / "claude"
+            event = dict(type="result", structured_output=dict(verdict="approve",findings=[],verification_limits=[]))
+            cli.write_text(f"#!{sys.executable}\nprint({json.dumps(event)!r}, flush=True)\n")
+            cli.chmod(0o755)
+            with patch.dict(os.environ,PATH=tmp+os.pathsep+os.environ["PATH"]), patch("delivery.git",return_value="/repo/.git"), patch(
+                "reviewer_process.subprocess.check_output", side_effect=PermissionError("ps denied")
+            ), patch("reviewer_process.scratch_processes", side_effect=subprocess.CalledProcessError(1, ["lsof"])):
+                response = provider("claude","review",5,dict(model="",effort=""))
+            self.assertEqual(response["report"]["verdict"],"approve")
+            limits = " ".join(response["cleanup_limits"])
+            self.assertIn("inspect processes before review: ps denied",limits)
+            self.assertIn("lsof",limits)
+            self.assertIn("inspect reviewer process tree: ps denied",limits)
+
     def test_detached_background_job_is_removed_on_result_and_timeout(self):
         for result in (True, False):
             with self.subTest(result=result), tempfile.TemporaryDirectory() as tmp:

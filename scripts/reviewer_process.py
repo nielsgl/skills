@@ -1,4 +1,5 @@
 """Run a reviewer in its own session and capture output independently of its children."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,14 @@ import subprocess
 import tempfile
 import time
 from uuid import uuid4
+
+
+@contextmanager
+def cleanup_step(limits, operation):
+    try:
+        yield
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        limits.append(f"{operation}: {exc}")
 
 
 def scratch_processes(scratch):
@@ -23,7 +32,7 @@ def scratch_processes(scratch):
                     yield int(entry.name)
     else:
         listing = subprocess.run(["lsof", "-nP", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
-                                 capture_output=True, text=True, check=True)
+                                 capture_output=True, text=True, check=True, timeout=5)
         for field in listing.stdout.splitlines():
             if field.startswith("p"):
                 pid = int(field[1:])
@@ -39,18 +48,22 @@ def orphan_has_marker(pid, marker):
             return marker.encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
         except OSError:
             return False
-    info = subprocess.run(["ps", "eww", "-p", str(pid), "-o", "command="], capture_output=True)
+    info = subprocess.run(["ps", "eww", "-p", str(pid), "-o", "command="], capture_output=True, timeout=5)
     return marker.encode() in info.stdout.split()
 
 
-def child_jobs(process, scratch, marker, existing_orphans):
-    tree = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid="], text=True)
-    jobs = {process.pid, *scratch_processes(scratch)}
+def child_jobs(process, scratch, marker, existing_orphans, limits):
+    jobs = {process.pid}
+    with cleanup_step(limits, "inspect scratch jobs"):
+        jobs.update(scratch_processes(scratch))
+    tree = ""
+    with cleanup_step(limits, "inspect reviewer process tree"):
+        tree = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid="], text=True, timeout=5)
     children = {}
     for row in tree.splitlines():
         pid, parent, group = map(int, row.split())
         children.setdefault(parent, []).append(pid)
-        if group == process.pid or (parent == 1 and pid not in existing_orphans and orphan_has_marker(pid, marker)):
+        if group == process.pid or (parent == 1 and existing_orphans is not None and pid not in existing_orphans and orphan_has_marker(pid, marker)):
             jobs.add(pid)
     pending = list(jobs)
     while pending:
@@ -61,23 +74,27 @@ def child_jobs(process, scratch, marker, existing_orphans):
     return jobs - {process.pid}
 
 
-def stop_reviewer(process, scratch, marker, existing_orphans):
-    try:
-        for pid in child_jobs(process, scratch, marker, existing_orphans):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    finally:
+def stop_reviewer(process, scratch, marker, existing_orphans, limits):
+    with cleanup_step(limits, "stop reviewer jobs"):
+        for pid in child_jobs(process, scratch, marker, existing_orphans, limits):
+            with cleanup_step(limits, f"stop job {pid}"):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    with cleanup_step(limits, "stop reviewer process group"):
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.wait()
+    with cleanup_step(limits, "reap reviewer"):
+        process.kill()
+        process.wait(timeout=5)
 
 
-
-def run_reviewer(args, *, input, timeout, scratch, stream_result):
+def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits=None):
+    if cleanup_limits is None:
+        cleanup_limits = []
     with tempfile.TemporaryFile() as prompt, tempfile.TemporaryFile() as errors, tempfile.TemporaryDirectory() as logs:
         prompt.write(input.encode())
         prompt.seek(0)
@@ -85,8 +102,10 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result):
         with path.open("wb") as writer, path.open("rb") as reader:
             token = uuid4().hex
             marker = "PACK_REVIEW_PROCESS=" + token
-            parents = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True)
-            existing_orphans = {int(pid) for pid, parent in (row.split() for row in parents.splitlines()) if parent == "1"}
+            existing_orphans = None
+            with cleanup_step(cleanup_limits, "inspect processes before review"):
+                parents = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True, timeout=5)
+                existing_orphans = {int(pid) for pid, parent in (row.split() for row in parents.splitlines()) if parent == "1"}
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
                                        env=dict(os.environ, PACK_REVIEW_PROCESS=token))
             deadline = time.monotonic() + timeout
@@ -117,4 +136,4 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result):
                         raise subprocess.TimeoutExpired(args, timeout, stdout, stderr)
                     time.sleep(.1)
             finally:
-                stop_reviewer(process, scratch, marker, existing_orphans)
+                stop_reviewer(process, scratch, marker, existing_orphans, cleanup_limits)

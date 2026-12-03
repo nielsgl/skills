@@ -108,8 +108,10 @@ def provider(name, prompt, timeout, settings):
                 options.extend(["-c", "model_reasoning_effort=" + json.dumps(settings["effort"])])
         args[2:2] = options
         raw = ""
+        cleanup_limits = []
+        metadata = {"cleanup_limits": cleanup_limits}
         try:
-            proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude")
+            proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits)
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             if name == "codex":
@@ -127,14 +129,14 @@ def provider(name, prompt, timeout, settings):
                 need(not result.get("is_error"), "Claude result event reported an error")
                 report = result["structured_output"]
                 models = list(result.get("modelUsage", {}))
-            return {"report": validate(report), "observed_models": models}
+            return {**metadata, "report": validate(report), "observed_models": models}
         except subprocess.TimeoutExpired as exc:
             def captured(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
-            return {"error": f"{name} timed out after {timeout} seconds", "stdout": captured(exc.stdout),
+            return {**metadata, "error": f"{name} timed out after {timeout} seconds", "stdout": captured(exc.stdout),
                     "stderr": captured(exc.stderr), "output": output.read_text(errors="replace") if output.exists() else ""}
         except (OSError, ValueError, KeyError) as exc:
-            return {"error": str(exc), "output": raw}
+            return {**metadata, "error": str(exc), "output": raw}
 
 
 def pr_info(s, number, partial):
