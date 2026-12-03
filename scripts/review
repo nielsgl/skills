@@ -1,1 +1,2 @@
-workflow-config
+#!/bin/sh
+. "$(dirname "$0")/workflow-config"

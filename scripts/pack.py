@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -169,6 +170,7 @@ def take_over(path, state, worker, expected):
         git("-C", str(new_pack), "checkout", "--quiet", "--detach", state["revision"])
         event = {"from": old_worker, "to": worker, "at": datetime.now(timezone.utc).isoformat()}
         transferred = dict(state, pack=str(new_pack), worker=worker, takeovers=[*events, event])
+        check_pack(transferred)
         save(path, transferred)
     except Exception:
         shutil.rmtree(new_pack)
@@ -284,6 +286,8 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
         if path.exists():
             state = read(path)
             need(state["repo"] == name, "Existing run belongs to another repository")
+            if not fresh:
+                check_pack(state)
             if takeover:
                 return take_over(path, state, worker, expected)
             if fresh:
@@ -316,6 +320,7 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
             if rules:
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
+        check_pack(state)
         ticket_branch = f"{c['branch_prefix']}{issue}" + (f"-{attempt.name}" if previous else "")
         undo = contextlib.ExitStack()
         checkout, managed = ticket_worktree(issue, ticket_branch, base, bool(previous), c["branch_prefix"], undo)
@@ -331,11 +336,22 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
         return state
 
 
+def check_pack(state):
+    pack, revision = state["pack"], state["revision"]
+    need(Path(pack, ".git").is_dir() and git("-C", pack, "rev-parse", "HEAD") == revision,
+         f"Expected the pinned checkout at {pack} on {revision}. Restore that exact checkout before resuming.")
+    changes = git("-C", pack, "status", "--porcelain", "--untracked-files=all", "--no-renames")
+    need(not changes, f"Pinned pack incomplete or changed at {pack}:\n{changes}\n"
+         f"Owner recovery: inspect these entries, move unexpected files out of the pinned pack, "
+         f"then restore tracked entries with git -C {shlex.quote(pack)} restore --source={revision} --staged --worktree -- . "
+         f"Rerun the installed workflow-config check-pack {state['issue']} before resuming.")
+
+
 def ticket(issue):
     area = storage() / str(issue)
     s = read(area / "run.json")
-    need(Path(s["pack"]).resolve() == ROOT and git("-C", str(ROOT), "rev-parse", "HEAD") == s["revision"]
-         and not git("-C", str(ROOT), "status", "--porcelain"), "Run the clean pinned pack printed by begin")
+    need(Path(s["pack"]).resolve() == ROOT, "Run the clean pinned pack printed by begin")
+    check_pack(s)
     return Path(s["pack"]).parent, s, config(git("show", f"{s['policy']}:{CONFIG}"))
 
 
@@ -349,6 +365,7 @@ def main():
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
         cmd.add_parser("planning-rules")
+        cmd.add_parser("check-pack").add_argument("issue", type=int)
         start = cmd.add_parser("begin")
         mode = start.add_mutually_exclusive_group()
         mode.add_argument("--fresh", action="store_true")
@@ -358,7 +375,10 @@ def main():
             command.add_argument("issue", type=int)
             command.add_argument("--worker", default=os.environ.get("CODEX_THREAD_ID"))
         opt = parser.parse_args(args)
-        if opt.cmd == "planning-rules":
+        if opt.cmd == "check-pack":
+            check_pack(read(storage() / str(opt.issue) / "run.json"))
+            result = {"complete": True, "issue": opt.issue}
+        elif opt.cmd == "planning-rules":
             result = planning_rules()
         elif opt.cmd == "validate":
             result = config(Path(opt.file).read_text())
