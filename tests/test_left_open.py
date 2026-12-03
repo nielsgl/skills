@@ -123,3 +123,18 @@ class TrackerTest(TestCase):
         self.assertEqual(body.count("<details>"), 1)
         self.assertLess(body.index("[minor]"),body.index("<details>"))
         self.assertLess(body.index("<details>"),body.index("[noted]"))
+
+    def test_missing_reviewer_is_visible_in_closeout_and_parent(self):
+        from left_open import compact_rows, write_rollup
+        with fixture() as area:
+            save(area/"review.json",dict(pr=17,history=[dict(stage="broad",reviewers={
+                "codex":{"report":{"findings":[]}}, "claude":{"error":"timed out after 600 seconds"}})]))
+            lines,counts = review_summary(area,17,None)
+            self.assertEqual(counts["reviewer_failures"],["claude at broad: timed out after 600 seconds"])
+            self.assertFalse(any(counts["listed"].values()))
+            rows = compact_rows("a/b",2,17,{"id":55},lines)
+            with patch("left_open.upsert") as update:
+                write_rollup("a/b",1,None,rows)
+            body = update.call_args.args[-1]
+            self.assertIn("[review unavailable] claude at broad: timed out after 600 seconds",body)
+            self.assertNotIn("<details>",body)

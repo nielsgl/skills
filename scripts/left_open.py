@@ -38,7 +38,7 @@ def review_summary(area, pr, filename):
     suggestions = read(source) if filename or source.exists() else []
     need(isinstance(suggestions, list), "--not-fixed expects a JSON array")
     result = []
-    counts = dict(scope_lowered_blockers={}, fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
+    counts = dict(reviewer_failures=[], scope_lowered_blockers={}, fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
     for item in suggestions:
         need(isinstance(item, dict), "Each suggestion needs a reason")
         level = item.get("level", "noted")
@@ -54,6 +54,9 @@ def review_summary(area, pr, filename):
         lowered = counts["scope_lowered_blockers"]
         for stage in record.get("history", []):
             for name, response in stage.get("reviewers", {}).items():
+                if "report" not in response:
+                    reason = line(response.get("error") or "No report returned")
+                    counts["reviewer_failures"].append(f"{name} at {stage['stage']}: {reason[:240]}")
                 n = sum(1 for f in response.get("report", {}).get("findings", [])
                         if f.get("scope_lowered") and f.get("original_level") == "blocker")
                 if n:
@@ -77,6 +80,7 @@ def review_summary(area, pr, filename):
     for entry in lines:
         level = entry.split("]", 1)[0][1:]
         counts["listed"][level] += 1
+    lines.extend(f"[review unavailable] {failure}" for failure in counts["reviewer_failures"])
     lines.sort(key=item_priority)
     return lines, counts
 
@@ -148,7 +152,7 @@ def compact_rows(repo, issue, pr, comment, lines):
     for index, value in enumerate(sorted(lines, key=item_priority), 1):
         accepted = value.startswith("Accepted by owner ")
         text = value.split(" — ", 1)[-1] if accepted else value
-        level = re.search(r"\[(blocker|minor|noted)\]", text)
+        level = re.search(r"\[(blocker|minor|noted|review unavailable)\]", text)
         label = level[1] if level else ("unverified" if value.startswith("Merged, unverified") else "noted")
         summary = text[level.end():].strip() if level else text
         trigger = summary.partition("Review concern: ")[2].partition(" → ")[0]
@@ -169,7 +173,7 @@ def compact_rows(repo, issue, pr, comment, lines):
 def item_priority(value):
     if value.startswith("Accepted by owner "):
         return 0
-    levels = ("[blocker]", "[unverified]", "[minor]", "[noted] (scope-lowered reviewer blocker)", "[noted]")
+    levels = ("[blocker]", "[unverified]", "[review unavailable]", "[minor]", "[noted] (scope-lowered reviewer blocker)", "[noted]")
     return next((i for i, label in enumerate(levels) if value.startswith(label)), len(levels))
 
 

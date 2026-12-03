@@ -50,6 +50,24 @@ class ProviderOptionsTest(unittest.TestCase):
                     self.assertIn(str(Path.cwd().resolve()),config["filesystem"]["denyWrite"])
                     self.assertIn("/fixture/.git",config["filesystem"]["denyWrite"])
 
+    def test_claude_reads_structured_result_from_verbose_event_stream(self):
+        from delivery import provider
+        import json
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+        report = dict(verdict="approve",findings=[],verification_limits=[])
+        events = [dict(type="assistant",message={"content":"inspecting changes"}),
+                  dict(type="result",structured_output=report,modelUsage={"observed":{}})]
+        stream = "\n".join(json.dumps(event) for event in events)
+        with patch("delivery.git",return_value="/repo/.git"), patch("delivery.subprocess.run",
+                  return_value=CompletedProcess([],0,stdout=stream,stderr="")) as cli:
+            result = provider("claude","review",30,{"model":"","effort":""})
+        args = cli.call_args.args[0]
+        self.assertIn("--verbose",args)
+        self.assertEqual(args[args.index("--output-format")+1],"stream-json")
+        self.assertEqual(result["observed_models"],["observed"])
+        self.assertEqual(result["report"]["verdict"],"approve")
+
     def test_timeout_keeps_partial_streams_and_result(self):
         from delivery import provider
         from pathlib import Path

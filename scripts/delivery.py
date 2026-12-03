@@ -96,7 +96,7 @@ def provider(name, prompt, timeout, settings):
             args = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
                     "--setting-sources", "", "--settings", json.dumps({"sandbox":sandbox}),
                     "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob",
-                    "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
+                    "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--json-schema", json.dumps(SCHEMA)]
         options = []
         if settings["model"]:
             options.extend(["--model", settings["model"]])
@@ -111,13 +111,21 @@ def provider(name, prompt, timeout, settings):
             proc = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout)
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
-            parsed = json.loads(raw)
-            report = parsed if name == "codex" else parsed["structured_output"]
             if name == "codex":
+                report = json.loads(raw)
                 model = re.search(r"(?m)^model:\s*([^\s]+)", proc.stderr)
                 models = [model[1]] if model else []
             else:
-                models = list(parsed.get("modelUsage", {}))
+                result = None
+                for event_line in raw.splitlines():
+                    if event_line.strip():
+                        event = json.loads(event_line)
+                        if event.get("type") == "result":
+                            result = event
+                need(result is not None, "Claude stream ended without a result event")
+                need(not result.get("is_error"), "Claude result event reported an error")
+                report = result["structured_output"]
+                models = list(result.get("modelUsage", {}))
             return {"report": validate(report), "observed_models": models}
         except subprocess.TimeoutExpired as exc:
             def captured(value):
@@ -587,6 +595,7 @@ def dispatch(entry, args):
             issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
             publish(state, issue.get("parent_issue_url"), opt.pr, result["pr"], opt.left_open)
         state["reported_open"] = bool(opt.left_open)
+        result["reviewer_failures"] = counts["reviewer_failures"]
         result["review_counts"] = counts
         if counts["scope_lowered_blockers"]:
             result["scope_summary"] = [
