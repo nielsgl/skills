@@ -64,7 +64,7 @@ def validate(report):
 
 
 
-def provider(name, prompt, timeout, settings, cancelled=None):
+def provider(name, prompt, timeout, settings, cancelled=None, session_name="Claude review"):
     with tempfile.TemporaryDirectory() as directory:
         schema = Path(directory) / "schema.json"
         output = Path(directory) / "result.json"
@@ -73,6 +73,8 @@ def provider(name, prompt, timeout, settings, cancelled=None):
         scratch.mkdir()
         prompt += (f"\nUse {scratch} for temporary files, build output or a disposable copy of the "
                    "candidate. Stop any server you start before submitting your report. Your report ends the review. Bind test servers only to 127.0.0.1. Record any verification limits.")
+        cleanup_limits = []
+        metadata = {"cleanup_limits": cleanup_limits}
         if name == "codex":
             args = ["codex", "exec", "--ephemeral", "--color", "never",
                     "-c", 'default_permissions="pack-review"',
@@ -94,8 +96,9 @@ def provider(name, prompt, timeout, settings, cancelled=None):
                            filesystem=dict(allowWrite=[str(scratch)], denyWrite=[str(Path.cwd().resolve()), str(common)]))
             prompt += ("\nClaude shell: use sandboxed Bash for read-only commands. In dontAsk mode output "
                        "redirection may be refused before execution. Use inline scripts and print to stdout.")
-            args = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
-                    "--setting-sources", "", "--settings", json.dumps({"sandbox":sandbox}),
+            metadata.update(session_id=str(uuid4()), session_name=session_name)
+            args = ["claude", "-p", "--session-id", metadata["session_id"], "--name", session_name, "--strict-mcp-config",
+                    "--setting-sources", "", "--settings", json.dumps({"sandbox":sandbox, "autoMemoryEnabled":False}),
                     "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob",
                     "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--json-schema", json.dumps(SCHEMA)]
         options = []
@@ -108,8 +111,6 @@ def provider(name, prompt, timeout, settings, cancelled=None):
                 options.extend(["-c", "model_reasoning_effort=" + json.dumps(settings["effort"])])
         args[2:2] = options
         raw = ""
-        cleanup_limits = []
-        metadata = {"cleanup_limits": cleanup_limits}
         try:
             proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits, cancelled=cancelled)
             raw = output.read_text() if output.exists() else proc.stdout
@@ -126,9 +127,11 @@ def provider(name, prompt, timeout, settings, cancelled=None):
                         if event.get("type") == "result":
                             result = event
                 need(result is not None, "Claude stream ended without a result event")
+                need(result.get("session_id", metadata["session_id"]) == metadata["session_id"], "Claude result belongs to a different session")
+                metadata["model_usage"] = result.get("modelUsage", {})
                 need(not result.get("is_error"), "Claude result event reported an error")
                 report = result["structured_output"]
-                models = list(result.get("modelUsage", {}))
+                models = list(metadata["model_usage"])
             return {**metadata, "report": validate(report), "observed_models": models}
         except subprocess.TimeoutExpired as exc:
             def captured(value):
@@ -459,7 +462,8 @@ def review(area, s, c, pr, opt):
     required = c["review"]["required"]
     names = c["review"]["reviewers"]
     with review_signals() as cancelled, ThreadPoolExecutor(max_workers=len(names)) as pool:
-        futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name], cancelled) for name in names}
+        futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name], cancelled,
+                                     f"{s['repo']} #{s['issue']} · {stage} · {name}") for name in names}
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:

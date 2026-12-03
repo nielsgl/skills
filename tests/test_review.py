@@ -57,7 +57,7 @@ class ProviderOptionsTest(unittest.TestCase):
         from unittest.mock import patch
         report = dict(verdict="approve",findings=[],verification_limits=[])
         events = [dict(type="assistant",message={"content":"inspecting changes"}),
-                  dict(type="result",structured_output=report,modelUsage={"observed":{}})]
+                  dict(type="result",structured_output=report,modelUsage={"observed":{"inputTokens":23,"outputTokens":7}})]
         stream = "\n".join(json.dumps(event) for event in events)
         with patch("delivery.git",return_value="/repo/.git"), patch("delivery.run_reviewer",
                   return_value=CompletedProcess([],0,stdout=stream,stderr="")) as cli:
@@ -65,6 +65,12 @@ class ProviderOptionsTest(unittest.TestCase):
         args = cli.call_args.args[0]
         self.assertIn("--verbose",args)
         self.assertEqual(args[args.index("--output-format")+1],"stream-json")
+        from uuid import UUID
+        self.assertEqual(str(UUID(result["session_id"])),args[args.index("--session-id")+1])
+        self.assertEqual(result["session_name"],args[args.index("--name")+1])
+        self.assertFalse({"--continue","--resume","--no-session-persistence"}.intersection(args))
+        self.assertFalse(json.loads(args[args.index("--settings")+1])["autoMemoryEnabled"])
+        self.assertEqual(result["model_usage"],events[-1]["modelUsage"])
         self.assertEqual(result["observed_models"],["observed"])
         self.assertEqual(result["report"]["verdict"],"approve")
 

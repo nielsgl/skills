@@ -20,6 +20,8 @@ Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fix
 
 Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
 
+Each Claude review starts a fresh named session. In `review.json`, the Claude entry for each review stage holds its `session_id`, `session_name` and the CLI’s per-model `model_usage`. To inspect its transcript, run `claude --resume <session_id>` from the review worktree. Claude Code’s local transcript retention applies.
+
 Use `scripts/finish` for the configured finish. Automatic landing is opt-in. The pinned `scripts/land` also handles full land-mode tickets. Use the local fixtures for changes to merge, reconciliation and cleanup behavior.
 
 Start a ticket in a host-created worktree when available. The pack resumes an existing ticket checkout or attaches the ticket branch to the host worktree. Starting in the primary checkout creates a separate worktree under `.ticket-worktrees/`. Run records stay under the Git common directory. A verified merge removes a clean pack-created checkout, including ignored files, and its merged branch. Use `landing.keep` to preserve a checkout containing specific ignored paths. The host manages its own worktrees. A released ticket reopened with `begin N --fresh` starts a new branch at the fetched default branch.
