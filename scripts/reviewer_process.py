@@ -11,6 +11,27 @@ from uuid import uuid4
 
 
 @contextmanager
+def review_signals():
+    """Let every provider clean up before the review command exits on a signal."""
+    received = None
+
+    def stop(signum, frame):
+        nonlocal received
+        received = signum
+
+    previous = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous[signum] = signal.signal(signum, stop)
+        yield lambda: received is not None
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if received is not None:
+            raise SystemExit(128 + received)
+
+
+@contextmanager
 def cleanup_step(limits, operation):
     try:
         yield
@@ -92,7 +113,7 @@ def stop_reviewer(process, scratch, marker, existing_orphans, limits):
         process.wait(timeout=5)
 
 
-def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits=None):
+def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits=None, cancelled=None):
     if cleanup_limits is None:
         cleanup_limits = []
     with tempfile.TemporaryFile() as prompt, tempfile.TemporaryFile() as errors, tempfile.TemporaryDirectory() as logs:
@@ -106,12 +127,16 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
             with cleanup_step(cleanup_limits, "inspect processes before review"):
                 parents = subprocess.check_output(["ps", "-axo", "pid=,ppid="], text=True, timeout=5)
                 existing_orphans = {int(pid) for pid, parent in (row.split() for row in parents.splitlines()) if parent == "1"}
+            if cancelled and cancelled():
+                raise InterruptedError("Review interrupted")
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
                                        env=dict(os.environ, PACK_REVIEW_PROCESS=token))
             deadline = time.monotonic() + timeout
             pending = b""
             try:
                 while True:
+                    if cancelled and cancelled():
+                        raise InterruptedError("Review interrupted")
                     exited = process.poll() is not None
                     expired = time.monotonic() >= deadline
                     if stream_result:

@@ -77,6 +77,59 @@ time.sleep(80)
                 except ProcessLookupError:
                     pass
 
+    def test_signals_stop_both_reviewers_and_detached_jobs(self):
+        from pack import ROOT, git
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=signum), fixture() as area:
+                git("switch","-qc","ticket")
+                for name in ("claude","codex"):
+                    cli = area / name
+                    cli.write_text(f"#!{sys.executable}\n" + """
+import json, os, subprocess, sys, time
+from pathlib import Path
+job = subprocess.Popen(["sleep","60"],start_new_session=True)
+Path(__file__).with_suffix(".pids").write_text(json.dumps([os.getpid(),job.pid]))
+time.sleep(60)
+""")
+                    cli.chmod(0o755)
+                command = """
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+import delivery
+from pack import config,git
+delivery.gh = lambda *a: dict(title="fixture",body="")
+c = config(Path(".agents/workflow.toml").read_text())
+c["review"]["reviewers"] = ["claude","codex"]
+head = git("rev-parse","HEAD")
+delivery.review(Path(sys.argv[1]),dict(repo="a/b",issue=1,policy=head,branch="trunk",revision="fixture"),
+                c,dict(number=1,headRefOid=head,body=""),SimpleNamespace(decisions=None))
+"""
+                env = dict(os.environ,PATH=str(area)+os.pathsep+os.environ["PATH"],PYTHONPATH=str(ROOT/"scripts"))
+                with subprocess.Popen([sys.executable,"-c",command,str(area)],env=env) as proc:
+                    try:
+                        deadline = time.monotonic()+10
+                        markers = [area/(name+".pids") for name in ("claude","codex")]
+                        while not all(p.exists() and p.stat().st_size for p in markers):
+                            self.assertIsNone(proc.poll())
+                            self.assertLess(time.monotonic(),deadline)
+                            time.sleep(.05)
+                        proc.send_signal(signum)
+                        self.assertEqual(proc.wait(timeout=10),128+signum)
+                        self.assertFalse((area/"review.json").exists())
+                        for marker in markers:
+                            for pid in json.loads(marker.read_text()):
+                                state = subprocess.run(["ps","-o","stat=","-p",str(pid)],capture_output=True,text=True)
+                                self.assertTrue(not state.stdout.strip() or state.stdout.strip().startswith("Z"),pid)
+                    finally:
+                        proc.kill()
+                        for marker in area.glob("*.pids"):
+                            for pid in json.loads(marker.read_text()):
+                                try:
+                                    os.kill(pid,signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+
     @unittest.skipUnless(os.getenv("PACK_LIVE_BACKGROUND")=="1","requires signed-in reviewer CLIs")
     def test_real_background_command_ends_with_the_report(self):
         for name in ("claude", "codex"):

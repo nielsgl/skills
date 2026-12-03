@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 from uuid import uuid4
-from reviewer_process import run_reviewer
+from reviewer_process import review_signals, run_reviewer
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 LEVELS = ("blocker", "minor", "noted")
@@ -64,7 +64,7 @@ def validate(report):
 
 
 
-def provider(name, prompt, timeout, settings):
+def provider(name, prompt, timeout, settings, cancelled=None):
     with tempfile.TemporaryDirectory() as directory:
         schema = Path(directory) / "schema.json"
         output = Path(directory) / "result.json"
@@ -111,7 +111,7 @@ def provider(name, prompt, timeout, settings):
         cleanup_limits = []
         metadata = {"cleanup_limits": cleanup_limits}
         try:
-            proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits)
+            proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits, cancelled=cancelled)
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             if name == "codex":
@@ -458,8 +458,8 @@ def review(area, s, c, pr, opt):
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
     names = c["review"]["reviewers"]
-    with ThreadPoolExecutor(max_workers=len(names)) as pool:
-        futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name]) for name in names}
+    with review_signals() as cancelled, ThreadPoolExecutor(max_workers=len(names)) as pool:
+        futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name], cancelled) for name in names}
         reports = {name: future.result() for name, future in futures.items()}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:
