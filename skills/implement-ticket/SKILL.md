@@ -18,6 +18,8 @@ echo 'Install with `<pack>/scripts/install`.' >&2
 exit 1
 ```
 
+A final `Dispatch token: TOKEN` line in a coordinator launch prompt is coordinator metadata. Ignore it when interpreting the worker request.
+
 From the project's worktree, use scripts/workflow-config from the returned pack directory. Run `workflow-config begin N` with the requested issue number. Use the stable ticket session identifier for the worker claim. Codex defaults to CODEX_THREAD_ID. On Claude Code pass `--worker "${CLAUDE_SESSION_ID}"` if available; otherwise generate a UUID once and reuse it for this session. If another worker owns the issue, report the existing worktree and worker instead of starting over. Reuse the original pinned revisions on retries.
 
 When the owner requests a transfer or the coordinator has observed the old thread fail, use the installed `workflow-config begin N --takeover --worker NEW`. A coordinator must also pass `--from-worker OLD` with the worker it observed fail, so a delayed retry cannot displace its replacement. A quiet thread or an active-claim error alone does not authorize takeover. Resume the existing ticket worktree and review stage using the newly returned pack path. Its code and policy revisions stay pinned.
