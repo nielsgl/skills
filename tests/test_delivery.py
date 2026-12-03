@@ -135,8 +135,10 @@ class ReviewSequenceTest(unittest.TestCase):
                     def invoke():
                         return review(area,state,c,pr,opt)
                     if case=="unavailable":
-                        with self.assertRaisesRegex(ValueError,"Required reviewer unavailable"):
+                        with self.assertRaisesRegex(ValueError,"Required reviewer unavailable: claude at broad: offline"):
                             invoke()
+                        from pack import read
+                        self.assertEqual(read(area/"review-unavailable.json"),dict(pr=8,failures=["claude at broad: offline"]))
                         continue
                     result=invoke()
                     if case=="noted":

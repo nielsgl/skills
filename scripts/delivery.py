@@ -469,9 +469,13 @@ def review(area, s, c, pr, opt):
     if any("error" in response for response in reports.values()):
         save(area / f"{stage}-{head}-failed-{uuid4().hex}.json", reports)
     save(area / f"{stage}-{head}-reports.json", reports)
-    need("report" in reports[required], f"Required reviewer unavailable; inspect {stage}-{head}-reports.json")
-    if stage == "owner_check":
-        need(all("report" in reports[name] for name in names), "The authorized repair needs a report from every configured reviewer")
+    unavailable = area / "review-unavailable.json"
+    if "report" not in reports[required] or (stage == "owner_check" and any("report" not in r for r in reports.values())):
+        from left_open import missing_reports
+        failures = missing_reports(stage, reports)
+        save(unavailable, dict(pr=pr["number"], failures=failures))
+        raise ValueError(f"Required reviewer unavailable: {'; '.join(failures)}. Inspect {stage}-{head}-reports.json")
+    unavailable.unlink(missing_ok=True)
     pending = combine_reports(stage, reports, prior)
     entry = dict(stage=stage, base=base, regression_reference=regression_reference, merged_default=merged_default, earlier_default=earlier_default, head=head, decisions=decisions, reviewers=reports)
     if stage == "landing_check":

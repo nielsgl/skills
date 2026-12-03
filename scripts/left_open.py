@@ -32,6 +32,11 @@ def disposition_line(finding, d):
     return f"[{finding.get('level', 'blocker')}]{original} {detail}"
 
 
+def missing_reports(stage, reports):
+    return [f"{name} at {stage}: {line(response.get('error') or 'No report returned')[:240]}"
+            for name, response in reports.items() if "report" not in response]
+
+
 def review_summary(area, pr, filename):
     cache = area / f"not-fixed-{pr}.json"
     source = Path(filename) if filename else cache
@@ -53,10 +58,8 @@ def review_summary(area, pr, filename):
         final = {}
         lowered = counts["scope_lowered_blockers"]
         for stage in record.get("history", []):
+            counts["reviewer_failures"].extend(missing_reports(stage["stage"], stage.get("reviewers", {})))
             for name, response in stage.get("reviewers", {}).items():
-                if "report" not in response:
-                    reason = line(response.get("error") or "No report returned")
-                    counts["reviewer_failures"].append(f"{name} at {stage['stage']}: {reason[:240]}")
                 n = sum(1 for f in response.get("report", {}).get("findings", [])
                         if f.get("scope_lowered") and f.get("original_level") == "blocker")
                 if n:
@@ -204,6 +207,14 @@ def reconcile_parent(repo, parent, issues, unverified=()):
         login = gh("api", "user")["login"]
         rows = []
         for number in issues:
+            run_record = storage() / str(number) / "run.json"
+            if run_record.exists():
+                pinned = read(run_record).get("pack")
+                failure_file = Path(pinned).parent / "review-unavailable.json" if pinned else None
+                if failure_file and failure_file.exists():
+                    missed = read(failure_file)
+                    rows.extend(row_prefix(repo, number, missed["pr"]) + "[review unavailable] " + detail
+                                for detail in missed["failures"])
             for comment in comments(repo, number):
                 if not trusted(comment, login):
                     continue

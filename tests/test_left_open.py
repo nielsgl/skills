@@ -7,6 +7,13 @@ from left_open import review_summary, publish, reconcile_parent
 
 
 class TrackerTest(TestCase):
+    def test_aborted_stage_is_visible_without_a_resolution_comment(self):
+        with fixture() as area, patch("left_open.storage",return_value=area), patch("left_open.managed_comments",return_value=[]), patch("left_open.gh",return_value={"login":"owner"}), patch("left_open.comments",return_value=[]), patch("left_open.upsert"):
+            save(area/"4/run.json", {"pack":str(area/"4/pack")})
+            save(area/"4/review-unavailable.json",dict(pr=9,failures=["claude at broad: offline"]))
+            rows = reconcile_parent("a/b",1,["4"])
+            self.assertIn("[review unavailable] claude at broad: offline",rows[0])
+
     def test_worker_and_review_items_survive_a_retry(self):
         with fixture() as area:
             decisions = {"r-1":dict(action="out_of_scope", evidence="Sound belongs to alerts",
