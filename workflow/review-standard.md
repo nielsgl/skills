@@ -12,7 +12,7 @@ Set required_outcome only for an unmet criterion or required evidence listed in 
 
 For a finding still present after a repair, set prior_id to its supplied finding ID. Leave prior_id empty for a new finding.
 
-For free-form input, use the ticket’s examples and everyday ways to make the same request. Treat unusual wording with a small effect as minor. An unsafe fallback can still block: if the ticket promises clarification, silently performing the wrong operation breaks that promise. A safe refusal for an unlisted input does not by itself break a requirement.
+For free-form input, a changed result on the same input can establish a regression. Rate it by the ticket’s promise and the user-visible consequence, even on a repair check. A safe refusal for an unlisted input is minor when it costs the user a useful result the reference supplied. A refusal that also prevents a listed request or an everyday way of making that request from meeting its criterion is a blocker. An unintended action or incorrect saved state from everyday wording is a blocker. Treat unusual wording with a small effect as minor. An explicit requirement to leave uncertain input untouched still applies to unusual wording.
 
 Record checks you could not repeat in `verification_limits`. Use an empty list when there are none. Report missing required evidence as a finding only when the ticket actually lacks it.
 
