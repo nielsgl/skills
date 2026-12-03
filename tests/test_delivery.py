@@ -107,6 +107,23 @@ BUG = dict(report=dict(verdict="changes_required", findings=[FINDING]))
 
 
 class ReviewSequenceTest(unittest.TestCase):
+    def test_optional_timeout_stream_is_saved_only_in_the_failed_attempt(self):
+        from pack import config, read
+        with fixture() as area:
+            git("switch", "-qc", "ticket")
+            head = change("product", "candidate")
+            c = config(BASIC)
+            c["review"].update(required="codex", reviewers=["claude", "codex"])
+            state = dict(repo="a/b", issue=4, revision="pack", policy=git("rev-parse","trunk"), branch="trunk")
+            timeout = dict(error="timed out", stdout="unique-stream-marker", stderr="partial", output="")
+            with patch("delivery.provider",side_effect=lambda name,*a: dict(timeout) if name=="claude" else OK), patch("delivery.gh",return_value={}):
+                review(area,state,c,dict(number=8,headRefOid=head,body="claims"),SimpleNamespace(decisions=None))
+            attempt, = area.glob("*-failed-*.json")
+            self.assertEqual(read(attempt)["claude"]["stdout"], timeout["stdout"])
+            for path in [area/"review.json", *area.glob("*-reports.json")]:
+                self.assertIn(attempt.name, path.read_text())
+                self.assertNotIn(timeout["stdout"], path.read_text())
+
     def test_scoped_looks_and_dispositions(self):
         from pack import config, save
         from left_open import review_summary

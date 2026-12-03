@@ -34,7 +34,7 @@ class ProviderOptionsTest(unittest.TestCase):
         from delivery import provider
         from unittest.mock import patch
         for name in ["codex", "claude"]:
-            with self.subTest(provider=name), patch("delivery.git",return_value="/fixture/.git"), patch("delivery.subprocess.run", side_effect=OSError("offline")) as cli:
+            with self.subTest(provider=name), patch("delivery.git",return_value="/fixture/.git"), patch("delivery.run_reviewer", side_effect=OSError("offline")) as cli:
                 provider(name, "prompt", 30, {"model":"example-model","effort":"high"})
                 args = cli.call_args.args[0]
                 self.assertEqual(args[args.index("--model")+1], "example-model")
@@ -59,7 +59,7 @@ class ProviderOptionsTest(unittest.TestCase):
         events = [dict(type="assistant",message={"content":"inspecting changes"}),
                   dict(type="result",structured_output=report,modelUsage={"observed":{}})]
         stream = "\n".join(json.dumps(event) for event in events)
-        with patch("delivery.git",return_value="/repo/.git"), patch("delivery.subprocess.run",
+        with patch("delivery.git",return_value="/repo/.git"), patch("delivery.run_reviewer",
                   return_value=CompletedProcess([],0,stdout=stream,stderr="")) as cli:
             result = provider("claude","review",30,{"model":"","effort":""})
         args = cli.call_args.args[0]
@@ -76,7 +76,7 @@ class ProviderOptionsTest(unittest.TestCase):
         def expire(args, **kwargs):
             Path(args[args.index("--output-last-message")+1]).write_text("partial message")
             raise TimeoutExpired(args, 30, output=b"partial stdout", stderr=b"partial stderr")
-        with patch("delivery.subprocess.run", side_effect=expire):
+        with patch("delivery.run_reviewer", side_effect=expire):
             result = provider("codex", "review", 30, {"model":"", "effort":""})
         self.assertEqual(result["stdout"], "partial stdout")
         self.assertEqual(result["stderr"], "partial stderr")
@@ -89,7 +89,7 @@ class ProviderOptionsTest(unittest.TestCase):
         for message in ("Linux sandbox dependency unavailable", "Nested sandbox could not start"):
             failure = CompletedProcess([], 1, stdout="", stderr=message)
             with self.subTest(message=message), patch("delivery.git", return_value="/repo/.git"), patch(
-                "delivery.subprocess.run", return_value=failure
+                "delivery.run_reviewer", return_value=failure
             ) as cli:
                 response = provider("claude", "Review", 10, {"model":"", "effort":""})
                 self.assertIn(message, response["error"])

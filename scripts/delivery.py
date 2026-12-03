@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 from uuid import uuid4
+from reviewer_process import run_reviewer
 from pack import ROOT, gh, git, locked, need, read, run, save, storage, ticket, worktrees
 
 LEVELS = ("blocker", "minor", "noted")
@@ -71,7 +72,7 @@ def provider(name, prompt, timeout, settings):
         scratch = (Path(directory) / "scratch").resolve()
         scratch.mkdir()
         prompt += (f"\nUse {scratch} for temporary files, build output or a disposable copy of the "
-                   "candidate. Bind test servers only to 127.0.0.1. Record any verification limits.")
+                   "candidate. Stop any server you start before submitting your report. Your report ends the review. Bind test servers only to 127.0.0.1. Record any verification limits.")
         if name == "codex":
             args = ["codex", "exec", "--ephemeral", "--color", "never",
                     "-c", 'default_permissions="pack-review"',
@@ -108,7 +109,7 @@ def provider(name, prompt, timeout, settings):
         args[2:2] = options
         raw = ""
         try:
-            proc = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout)
+            proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude")
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             if name == "codex":
@@ -467,7 +468,13 @@ def review(area, s, c, pr, opt):
                 finding["required_outcome"] = False
         response["settings"] = dict(c["review"][name], model=", ".join(response.get("observed_models", [])) or "unreported")
     if any("error" in response for response in reports.values()):
-        save(area / f"{stage}-{head}-failed-{uuid4().hex}.json", reports)
+        attempt = f"{stage}-{head}-failed-{uuid4().hex}.json"
+        save(area / attempt, reports)
+        for response in reports.values():
+            if "error" in response:
+                response["failed_attempt"] = attempt
+                for field in ("stdout", "stderr", "output"):
+                    response.pop(field, None)
     save(area / f"{stage}-{head}-reports.json", reports)
     unavailable = area / "review-unavailable.json"
     if "report" not in reports[required] or (stage == "owner_check" and any("report" not in r for r in reports.values())):
