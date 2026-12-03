@@ -357,6 +357,16 @@ def ticket(issue):
 
 def main():
     entry, *args = sys.argv[1:]
+    # Diagnose a missing delivery/runner module before importing it. The installed
+    # check-pack command remains available even if a pinned launcher itself is gone.
+    if ROOT.parent.parent.name == "ticket-workflow" or ROOT.parent.parent.parent.name == "ticket-workflow":
+        area = ROOT.parent
+        if area.name.startswith("attempt-"):
+            area = area.parent
+        if (area / "run.json").is_file():
+            state = read(area / "run.json")
+            need(ROOT == Path(state["pack"]).resolve(), "Run the current pinned pack printed by begin")
+            check_pack(state)
     if entry == "run-tickets":
         from runner import main as coordinate
         result = coordinate(args)
