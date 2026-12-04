@@ -55,7 +55,7 @@ print("BOUNDARY_RESULT " + json.dumps(result))
             self.assertIn("report",response,response.get("error"))
             logs = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home()/".claude"))/"projects"
             path, = logs.glob(f"*/{response['session_id']}.jsonl")
-            results = []
+            results = {}
             commands = []
             for line in path.read_text().splitlines():
                 event = json.loads(line)
@@ -63,10 +63,10 @@ print("BOUNDARY_RESULT " + json.dumps(result))
                 if isinstance(parts,list):
                     commands.extend(p["input"]["command"] for p in parts
                                     if p.get("type") == "tool_use" and p.get("name") == "Bash")
-                    results.extend(p.get("content","") for p in parts if p.get("type")=="tool_result")
+                    results.update((p["tool_use_id"], p.get("content", "")) for p in parts if p.get("type")=="tool_result")
             self.assertTrue(any(">" in cmd and "it's working" in cmd and "boundary.py" in cmd for cmd in commands), commands)
-            self.assertFalse(any("permission to use bash has been denied" in str(v).lower() for v in results))
-            outputs = [v for v in results if isinstance(v,str) and v.startswith("BOUNDARY_RESULT ")]
+            self.assertFalse(any("permission to use bash has been denied" in str(v).lower() for v in results.values()))
+            outputs = [v for v in results.values() if isinstance(v,str) and v.startswith("BOUNDARY_RESULT ")]
             self.assertEqual(len(outputs),1,str(results)[-1500:])
             data = json.loads(outputs[0].splitlines()[0].removeprefix("BOUNDARY_RESULT "))
             for key in ("candidate","git","outside"):
