@@ -144,7 +144,7 @@ class ReviewSequenceTest(unittest.TestCase):
                         return {"error":"offline"}
                     if case == "minor_fixed" and name == "claude":
                         # Independent regression at each step, unlike the repeatedly unfixed blocker.
-                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, location=pr["headRefOid"], basis="regression",base_run=head+" open passed",head_run=pr["headRefOid"]+" open failed")]))
+                        return dict(report=dict(report["report"], findings=[dict(FINDING, level=level, stop_reason="none", location=pr["headRefOid"], basis="regression",base_run=head+" open passed",head_run=pr["headRefOid"]+" open failed")]))
                     if case=="final_blocker" and name=="claude":
                         return dict(report=dict(report["report"],findings=[dict(FINDING,basis="unfixed",prior_id="broad-claude-1")]))
                     return report if name=="claude" else OK
