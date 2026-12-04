@@ -135,6 +135,7 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
                                        env=env)
             deadline = time.monotonic() + timeout
+            processed_bytes = 0
             pending = b""
             try:
                 while True:
@@ -149,12 +150,15 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
                         if (exited or expired) and pending:
                             lines.append(pending)
                         for line in lines:
+                            processed_bytes += len(line) + 1
                             try:
                                 event = json.loads(line)
                             except (ValueError, UnicodeDecodeError):
                                 continue
                             if isinstance(event, dict) and event.get("type") == "result":
-                                return subprocess.CompletedProcess(args, 0, line.decode(), "")
+                                reader.seek(0)
+                                stream = reader.read(processed_bytes).decode(errors="replace")
+                                return subprocess.CompletedProcess(args, 0, stream, "")
                     if exited or expired:
                         errors.seek(0)
                         stdout = path.read_bytes().decode(errors="replace")

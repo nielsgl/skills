@@ -119,6 +119,29 @@ class ProviderOptionsTest(unittest.TestCase):
         self.assertEqual(result["stderr"], "partial stderr")
         self.assertEqual(result["output"], "partial message")
 
+    def test_models_survive_failed_and_timed_out_reviews(self):
+        import json
+        from subprocess import CompletedProcess, TimeoutExpired
+        from unittest.mock import patch
+        from delivery import provider
+        init = json.dumps(dict(type="system", subtype="init", model="initial"))
+        message = json.dumps(dict(type="assistant", message=dict(model="observed")))
+        for name, stdout, stderr, expected in (
+                ("claude", init, "", "initial"),
+                ("claude", init + "\n" + message + '\n{"truncated', "", "observed"),
+                ("codex", "", "model: observed\nreasoning effort: medium\n", "observed")):
+            for timeout in (True, False):
+                with self.subTest(name=name, expected=expected, timeout=timeout), patch("delivery.git", return_value="/repo/.git"), patch("delivery.run_reviewer") as cli:
+                    if timeout:
+                        cli.side_effect = TimeoutExpired([], 2, output=stdout.encode(), stderr=stderr.encode())
+                    else:
+                        cli.return_value = CompletedProcess([], 1, stdout=stdout, stderr=stderr)
+                    result = provider(name, "review", 2, {"model":"requested", "effort":"high"})
+                    self.assertIn("error", result)
+                    self.assertEqual(result["observed_models"], [expected])
+                    if name == "codex":
+                        self.assertEqual(result["observed_effort"], "medium")
+
     def test_sandbox_startup_failures_are_reported_without_retry(self):
         from delivery import provider
         from subprocess import CompletedProcess

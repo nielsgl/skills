@@ -73,6 +73,33 @@ def validate(report):
 
 
 
+def reviewer_identity(name, stdout, stderr):
+    if name == "codex":
+        model = re.search(r"(?m)^model:[ \t]*(\S+)", stderr)
+        effort = re.search(r"(?m)^reasoning effort:[ \t]*(\S+)", stderr)
+        return dict(observed_models=[model[1]] if model else [], observed_effort=effort[1] if effort else "")
+
+    models = {}
+    initial_model = effort = ""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # Timeouts can truncate the last event.
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            initial_model = event.get("model", "")
+            effort = event.get("effortLevel") or event.get("effort") or ""
+        elif event.get("type") == "assistant":
+            model = event.get("message", {}).get("model")
+            if model and model != "<synthetic>":
+                models[model] = None
+        elif event.get("type") == "result":
+            models.update(dict.fromkeys(event.get("modelUsage") or {}))
+    return dict(observed_models=list(models) or ([initial_model] if initial_model else []), observed_effort=effort)
+
+
 def provider(name, prompt, timeout, settings, cancelled=None, session_name="Claude review"):
     # Claude falls back to a shared writable temp directory when its path is long.
     temp_root = "/tmp" if name == "claude" else None
@@ -122,29 +149,25 @@ def provider(name, prompt, timeout, settings, cancelled=None, session_name="Clau
         raw = ""
         try:
             proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits, cancelled=cancelled)
+            metadata.update(reviewer_identity(name, proc.stdout, proc.stderr))
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             if name == "codex":
                 report = json.loads(raw)
-                model = re.search(r"(?m)^model:\s*([^\s]+)", proc.stderr)
-                models = [model[1]] if model else []
             else:
-                result = None
-                for event_line in raw.splitlines():
-                    if event_line.strip():
-                        event = json.loads(event_line)
-                        if event.get("type") == "result":
-                            result = event
-                need(result is not None, "Claude stream ended without a result event")
+                # The launcher stops the stream at the first result.
+                last = raw.rstrip().rsplit("\n", 1)[-1]
+                result = json.loads(last) if last else {}
+                need(isinstance(result, dict) and result.get("type") == "result", "Claude stream ended without a result event")
                 need(result.get("session_id", metadata["session_id"]) == metadata["session_id"], "Claude result belongs to a different session")
                 metadata["model_usage"] = result.get("modelUsage", {})
                 need(not result.get("is_error"), "Claude result event reported an error")
                 report = result["structured_output"]
-                models = list(metadata["model_usage"])
-            return {**metadata, "report": validate(report), "observed_models": models}
+            return {**metadata, "report": validate(report)}
         except subprocess.TimeoutExpired as exc:
             def captured(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+            metadata.update(reviewer_identity(name, captured(exc.stdout), captured(exc.stderr)))
             return {**metadata, "error": f"{name} timed out after {timeout} seconds", "stdout": captured(exc.stdout),
                     "stderr": captured(exc.stderr), "output": output.read_text(errors="replace") if output.exists() else ""}
         except (OSError, ValueError, KeyError) as exc:

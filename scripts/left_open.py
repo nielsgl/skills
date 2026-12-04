@@ -123,6 +123,28 @@ def upsert(repo, issue, old, body):
         return gh("api", "--method", "POST", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={body}")
 
 
+def reviewer_line(state, pr):
+    if not state.get("pack"):
+        return ""
+    path = Path(state["pack"]).parent / "review.json"
+    if not path.exists():
+        return ""
+    record = read(path)
+    if record.get("pr") != pr:
+        return ""
+    identities = {}
+    for entry in record.get("history", []):
+        for name, response in entry.get("reviewers", {}).items():
+            settings = response.get("settings", {})
+            models = ", ".join(response.get("observed_models", [])) or "unreported"
+            effort = response.get("observed_effort")
+            if not effort:
+                effort = f"{settings['effort']} requested" if settings.get("effort") else "unreported"
+            identities.setdefault(name, {})[f"{models} (effort {effort})"] = None
+    reviewers = [f"{name}: {' / '.join(values)}" for name, values in sorted(identities.items())]
+    return "Reviewers: " + "; ".join(reviewers) if reviewers else ""
+
+
 def publish(s, parent_url, pr, url, lines, detail=""):
     repo, issue = s["repo"], s["issue"]
     parent = None
@@ -134,6 +156,9 @@ def publish(s, parent_url, pr, url, lines, detail=""):
     old = managed_comment(repo, issue, marker)
     if old or lines or detail:
         body = [marker, detail or f"Tracked in {url}."]
+        identity = reviewer_line(s, pr)
+        if identity:
+            body.append(identity)
         if lines:
             lines = sorted(lines, key=item_priority)
             body.extend(["", "**Not fixed / unverified**", *[f"- {x}" for x in lines]])

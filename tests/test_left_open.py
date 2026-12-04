@@ -14,6 +14,16 @@ class TrackerTest(TestCase):
             rows = reconcile_parent("a/b",1,["4"])
             self.assertIn("[review unavailable] claude at broad: offline",rows[0])
 
+    def test_resolution_reports_each_observed_identity_once(self):
+        with fixture() as area, patch("left_open.managed_comment", return_value=None), patch("left_open.upsert") as update:
+            history = [dict(stage="broad", reviewers={
+                "codex": dict(observed_models=["model-a"], observed_effort="medium", report={}),
+                "claude": dict(observed_models=["model-b"], settings={"effort":"high"}, error="timed out")})]
+            save(area/"review.json", dict(pr=17, history=history * 2))
+            publish(dict(repo="a/b", issue=4, pack=str(area/"pack")), None, 17, "url", [], "Merged")
+            self.assertEqual(update.call_args.args[-1].splitlines()[-1],
+                             "Reviewers: claude: model-b (effort high requested); codex: model-a (effort medium)")
+
     def test_worker_and_review_items_survive_a_retry(self):
         with fixture() as area:
             decisions = {"r-1":dict(action="out_of_scope", evidence="Sound belongs to alerts",

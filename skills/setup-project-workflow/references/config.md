@@ -28,7 +28,7 @@ required_checks = ["tests"]   # exact job display names, including matrix suffix
 
 Optional `repo` and `default_branch` assertions must match GitHub. Under `[labels]`, ready, human and operator default to ready-for-agent, human-review and needs-operator. Under `[project]`, rules names the project-only procedure. An empty owner list gives nobody GitHub human-approval authority. The ready-PR stage performs no merge.
 
-Set optional model and effort independently under `[review.codex]` and `[review.claude]`, e.g. `effort = "high"`. Use model identifiers and effort levels supported by the selected local CLI. Unset values inherit that CLI's defaults. Each report records the requested settings.
+Set optional model and effort independently under `[review.codex]` and `[review.claude]`, e.g. `effort = "high"`. Use model identifiers and effort levels supported by the selected local CLI. Unset values inherit that CLI's defaults. The resolution comment lists the models the CLIs reported. It labels configured effort as requested when the CLI did not report an effort level.
 
 ## Automatic landing
 
