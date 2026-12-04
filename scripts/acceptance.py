@@ -8,8 +8,8 @@ from uuid import UUID
 from pack import need
 from left_open import disposition_line
 
-REPLY = "Merge this commit with those findings accepted."
-REPAIR = "Repair these blockers and run one more check."
+REPLY = "yes"
+REPAIR = "fix"
 
 
 def remaining(review):
@@ -126,6 +126,8 @@ def chat_reply(state, owners, pr, prompt, replies, ref):
                 has_prompt = isinstance(previous, str) and ("\n" + previous.rstrip()).endswith("\n" + prompt)
                 if isinstance(message, str):
                     message = message.strip()
+                    if replies <= {REPLY, REPAIR}:
+                        message = message.removesuffix(".").lower()
                 matches = human and has_prompt and ref in {message_id, "latest"} and isinstance(message, str) and message in replies
                 authorized_ref = (message_id, message) if matches else None
             previous = message if assistant else None

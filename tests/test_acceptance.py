@@ -66,6 +66,15 @@ class OwnerChatTest(TestCase):
                         return verify(state,owners,pr,review,head,ref)
                     self.assertIn("reproduced",check()["items"]["x"])
                     self.assertEqual(check(ref="latest")["ref"],"reply")
+                    for word in ("yes","Yes.","YES","FiX."):
+                        expected = REPAIR if word.lower().startswith("fix") else REPLY
+                        typed = event("UserMessage",word) if host=="codex" else dict(answer,message=dict(content=word))
+                        write(question,typed)
+                        self.assertEqual(verify(state,["owner"],pr,review,pr["headRefOid"],"latest",reply=expected)["reply"],expected)
+                        write(question,superseded,typed)
+                        with self.assertRaises(ValueError):
+                            verify(state,["owner"],pr,review,pr["headRefOid"],"latest",reply=expected)
+                    write(question,answer)
                     for invalid in [dict(ref="wrong"),dict(head="b"*40),dict(owners=["another"])]:
                         with self.assertRaises(ValueError):
                             check(**invalid)
