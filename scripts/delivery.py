@@ -73,7 +73,34 @@ def validate(report):
 
 
 
-def reviewer_identity(name, stdout, stderr):
+def claude_session_effort(session_id):
+    projects = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "projects"
+    efforts = {}
+    try:
+        log = next(projects.glob(f"*/{session_id}.jsonl"), None)
+        if log:
+            with log.open() as transcript:
+                for line in transcript:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if event.get("sessionId") != session_id or event.get("isSidechain"):
+                        continue
+                    if event.get("type") == "assistant":
+                        effort = event.get("effort")
+                    elif event.get("type") == "api-request":
+                        effort = event.get("params", {}).get("output_config", {}).get("effort")
+                    else:
+                        continue
+                    if isinstance(effort, str) and effort:
+                        efforts[effort] = None
+    except (OSError, UnicodeError):
+        pass  # An unreadable transcript must not cost a completed review.
+    return ", ".join(efforts)
+
+
+def reviewer_identity(name, stdout, stderr, session_id):
     if name == "codex":
         model = re.search(r"(?m)^model:[ \t]*(\S+)", stderr)
         effort = re.search(r"(?m)^reasoning effort:[ \t]*(\S+)", stderr)
@@ -97,7 +124,7 @@ def reviewer_identity(name, stdout, stderr):
                 models[model] = None
         elif event.get("type") == "result":
             models.update(dict.fromkeys(event.get("modelUsage") or {}))
-    return dict(observed_models=list(models) or ([initial_model] if initial_model else []), observed_effort=effort)
+    return dict(observed_models=list(models) or ([initial_model] if initial_model else []), observed_effort=claude_session_effort(session_id) or effort)
 
 
 def provider(name, prompt, timeout, settings, cancelled=None, session_name="Claude review"):
@@ -149,7 +176,7 @@ def provider(name, prompt, timeout, settings, cancelled=None, session_name="Clau
         raw = ""
         try:
             proc = run_reviewer(args, input=prompt, timeout=timeout, scratch=scratch, stream_result=name == "claude", cleanup_limits=cleanup_limits, cancelled=cancelled)
-            metadata.update(reviewer_identity(name, proc.stdout, proc.stderr))
+            metadata.update(reviewer_identity(name, proc.stdout, proc.stderr, metadata.get("session_id")))
             raw = output.read_text() if output.exists() else proc.stdout
             need(proc.returncode == 0, proc.stderr[-2000:] or f"{name} exited {proc.returncode}")
             if name == "codex":
@@ -167,7 +194,7 @@ def provider(name, prompt, timeout, settings, cancelled=None, session_name="Clau
         except subprocess.TimeoutExpired as exc:
             def captured(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
-            metadata.update(reviewer_identity(name, captured(exc.stdout), captured(exc.stderr)))
+            metadata.update(reviewer_identity(name, captured(exc.stdout), captured(exc.stderr), metadata.get("session_id")))
             return {**metadata, "error": f"{name} timed out after {timeout} seconds", "stdout": captured(exc.stdout),
                     "stderr": captured(exc.stderr), "output": output.read_text(errors="replace") if output.exists() else ""}
         except (OSError, ValueError, KeyError) as exc:

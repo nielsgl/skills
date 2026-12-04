@@ -142,6 +142,22 @@ class ProviderOptionsTest(unittest.TestCase):
                     if name == "codex":
                         self.assertEqual(result["observed_effort"], "medium")
 
+    def test_claude_effort_comes_from_the_review_session(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from delivery import reviewer_identity
+        with TemporaryDirectory() as d, patch.dict("os.environ", CLAUDE_CONFIG_DIR=d):
+            project = Path(d)/"projects"/"fixture"
+            project.mkdir(parents=True)
+            events = [dict(type="api-request", sessionId="id", params={"output_config":{"effort":"high"}}),
+                      dict(type="assistant", sessionId="id", effort="high"),
+                      dict(type="assistant", sessionId="other", effort="low"),
+                      dict(type="assistant", sessionId="id", isSidechain=True, effort="low")]
+            (project/"id.jsonl").write_text("\n".join(map(json.dumps, events)))
+            self.assertEqual(reviewer_identity("claude", "", "", "id")["observed_effort"], "high")
+
     def test_sandbox_startup_failures_are_reported_without_retry(self):
         from delivery import provider
         from subprocess import CompletedProcess
