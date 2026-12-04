@@ -64,7 +64,7 @@ DEFAULTS = {
     "owners": [], "project": {"rules": ""},
     "labels": {"ready": "ready-for-agent", "human": "human-review", "operator": "needs-operator"},
     "checks": {"setup": [], "focused": "", "fast": "", "native": "", "native_paths": [], "app_smoke": ""},
-    "review": {"reviewers": [], "required": "", "timeout": 600, "extra_rules": "",
+    "review": {"reviewers": [], "required": "", "timeout": 1200, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},
     "ci": {"workflow": "", "required_checks": []},
     "landing": {"base": "compare", "local_checks": [], "resolution_comment": False, "chat_approval": False, "keep": []},

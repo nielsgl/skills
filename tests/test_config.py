@@ -19,6 +19,10 @@ class ConfigTest(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(config(BASIC)["finish"], "pr")
 
+    def test_review_timeout_default_and_override(self):
+        self.assertEqual(config(BASIC)["review"]["timeout"], 1200)
+        self.assertEqual(config(BASIC.replace("[review]", "[review]\ntimeout = 180"))["review"]["timeout"], 180)
+
     def test_bad_values(self):
         for change in ('oops=true\n' + BASIC, BASIC.replace('required = "claude"', 'required = "codex"'),
                        BASIC.replace('["test"]', '[]'), BASIC.replace('"make test"', 'true')):

@@ -10,7 +10,7 @@ owners = ["github-login"]
 [review]
 reviewers = ["codex"]
 required = "codex"
-timeout = 600
+timeout = 1200                # seconds per reviewer, defaults to 1200
 # extra_rules = "docs/agents/review-project.md"
 
 [checks]
