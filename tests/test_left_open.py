@@ -74,6 +74,20 @@ class TrackerTest(TestCase):
             publish(dict(repo="a/b",issue=8),None,18,"pr",["Skipped extra color — outside design"])
             self.assertIn("outside design",rows[4]["body"])
 
+    def test_closeout_proposes_one_next_step_across_tickets(self):
+        from left_open import compact_rows, write_rollup
+        rows = [next(compact_rows("a/b",n,10+n,{"id":n},["[blocker] parse failed <!-- finding check2-1 -->"])) for n in (3,4)]
+        group = dict(cause="Parser drops literal text", ids=["#3/check2-1","#4/check2-1"], action="draft",
+                     next_step="Preserve literal text. Replay both inputs and compare the stored value.")
+        with patch("left_open.upsert") as update:
+            write_rollup("a/b",1,None,rows,[group])
+            body = update.call_args.args[-1]
+            self.assertLess(body.index(group["cause"]),body.index("### Left open"))
+            with self.assertRaises(ValueError):
+                write_rollup("a/b",1,None,rows,[dict(group,ids=["#3/check2-1"])])
+            with self.assertRaises(ValueError):
+                write_rollup("a/b",1,None,rows,[group,group])
+
     def test_author_base_replay_lists_and_counts_lowered_blockers(self):
         from types import SimpleNamespace
         from delivery import review, combine_reports

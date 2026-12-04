@@ -7,7 +7,7 @@ from pathlib import Path
 import uuid
 
 from pack import config, CONFIG, gh, git, locked, need, read, save, storage, require_ready, worktrees
-from left_open import reconcile_parent
+from left_open import proposal_ids, reconcile_parent
 
 
 def inventory(parent):
@@ -206,6 +206,7 @@ def main(args):
     p = argparse.ArgumentParser(prog="run-tickets")
     p.add_argument("command", choices=["inspect", "preflight", "next", "started", "threads", "watch", "closeout"])
     p.add_argument("parent", type=int)
+    p.add_argument("--proposal", help="closeout proposal JSON file")
     p.add_argument("--new", action="store_true", help="begin another batch after closeout")
     p.add_argument("--host", choices=["codex","claude"], default="codex" if os.environ.get("CODEX_THREAD_ID") else "claude")
     p.add_argument("--schedule-id")
@@ -291,7 +292,17 @@ def main(args):
                 if worker.get("previous"):
                     row["previous_thread"] = worker["previous"]
                     row["previous_worktree"] = worker.get("previous_worktree")
-            left = reconcile_parent(repo, opt.parent, issues, unverified)
+            groups = read(Path(opt.proposal)) if opt.proposal else None
+            left = reconcile_parent(repo, opt.parent, issues, unverified, groups)
+            if groups is None and proposal_ids(left):
+                if not state.get("closed_out") or state.get("left_open") != left:
+                    state["closed_out"] = False
+                    save(path, state)
+                    return dict(proposal_needed=True, finding_ids=sorted(proposal_ids(left)), left_open=left)
+                reconcile_parent(repo, opt.parent, issues, unverified, state["proposal"])
+            if groups is not None:
+                state["proposal"] = groups
+            state["left_open"] = left
             state["closed_out"] = True
             save(path, state)
             batch = {k: row for k,row in state["latest"].items() if k in state["workers"]}

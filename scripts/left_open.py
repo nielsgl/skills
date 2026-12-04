@@ -12,11 +12,14 @@ def line(value):
     return " ".join(value.split()).replace("<!--", "&lt;!--")
 
 
-def disposition_line(finding, d):
+def disposition_line(finding, d, finding_id=None):
     suggestion = d.get("suggestion") or f"Review concern: {finding['trigger']} → {finding['consequence']}"
     if d.get("suggestion"):
         suggestion = f"Review concern: {finding['trigger']} → {suggestion}"
     detail = f"{line(suggestion)} — {line(d['evidence'])}"
+    if d["action"] == "remaining":
+        for proof in finding.get("stop_reports", []):
+            detail += f" Merge gate ({line(proof['reason'])}): {line(proof['run'])}"
     if d["action"] == "preexisting":
         if "base_run" in d:
             detail += f" Base replay: {line(d['base_run'])}"
@@ -29,7 +32,8 @@ def disposition_line(finding, d):
     original = f" (reviewer: {finding['original_level']})" if finding.get("original_level") and finding["original_level"] != finding.get("level") else ""
     if finding.get("scope_lowered") and finding["original_level"] == "blocker":
         original = " (scope-lowered reviewer blocker)"
-    return f"[{finding.get('level', 'blocker')}]{original} {detail}"
+    tag = f" <!-- finding {finding_id} -->" if finding_id else ""
+    return f"[{finding.get('level', 'blocker')}]{original} {detail}{tag}"
 
 
 def missing_reports(stage, reports):
@@ -68,7 +72,7 @@ def review_summary(area, pr, filename):
                 continue
             for key, d in stage["decisions"].items():
                 final[key] = (stage["findings"][key], d)
-        for finding, d in final.values():
+        for key, (finding, d) in final.items():
             level = finding.get("level", "blocker")
             if d["action"] == "await_evidence":
                 continue
@@ -78,7 +82,7 @@ def review_summary(area, pr, filename):
             if d["action"] == "preexisting" and finding["original_level"] == "blocker":
                 for reviewer in finding["blocker_reviewers"]:
                     lowered[reviewer] = lowered.get(reviewer, 0) + 1
-            result.append(disposition_line(finding, d))
+            result.append(disposition_line(finding, d, key))
     lines = list(dict.fromkeys(result))
     for entry in lines:
         level = entry.split("]", 1)[0][1:]
@@ -165,12 +169,16 @@ def compact_rows(repo, issue, pr, comment, lines):
         status = "accepted by owner · " if accepted else ""
         key = ("trigger", " ".join(trigger.casefold().split())) if trigger else ("item", value)
         row = f"{row_prefix(repo,issue,pr)}[{label}] {status}{summary}"
+        tag = re.search(r" <!-- finding ([\w-]+) -->$", value)
+        ref = f"#{issue}/{tag[1]}" if tag else f"#{issue}/pr-{pr}-item-{index}"
+        row = row.partition(" <!-- finding ")[0]
         if key in grouped:
             grouped[key][1].append(str(index))
+            grouped[key][2].append(ref)
         else:
-            grouped[key] = (row, [str(index)])
-    for row, indices in grouped.values():
-        yield f"{row} [Details {', '.join(indices)}]({url})"
+            grouped[key] = (row, [str(index)], [ref])
+    for row, indices, refs in grouped.values():
+        yield f"{row} {', '.join(refs)} [Details {', '.join(indices)}]({url})"
 
 
 def item_priority(value):
@@ -180,7 +188,29 @@ def item_priority(value):
     return next((i for i, label in enumerate(levels) if value.startswith(label)), len(levels))
 
 
-def write_rollup(repo, parent, old, rows):
+def proposal_ids(rows):
+    return {ref for row in rows for ref in re.findall(r"#\d+/[\w-]+", row.partition(" [Details")[0])}
+
+
+def proposal_lines(groups, expected):
+    need(isinstance(groups,list), "Supply an array of proposed causes")
+    seen, causes, lines = set(), set(), []
+    for group in groups:
+        cause = line(group["cause"])
+        ids = group["ids"]
+        need(isinstance(ids,list) and ids and all(isinstance(i,str) for i in ids), "List finding IDs for every cause")
+        need(cause.casefold() not in causes and not seen.intersection(ids) and len(ids)==len(set(ids)),
+             "Use each cause and finding ID once")
+        action = group["action"]
+        need(action in {"draft","leave"}, "Choose draft or leave")
+        lines.append(f"* **{cause}** ({', '.join(ids)}) — {action}: {line(group['next_step'])}")
+        seen.update(ids)
+        causes.add(cause.casefold())
+    need(seen == expected, "Proposal IDs must cover the current findings exactly")
+    return lines
+
+
+def write_rollup(repo, parent, old, rows, proposal=None):
     rows = sorted(set(rows), key=lambda row: (item_priority(row.partition(" — ")[2]), row))
     visible = []
     notes = {}
@@ -193,13 +223,19 @@ def write_rollup(repo, parent, old, rows):
             visible.append(row)
     for issue, group in notes.items():
         visible.extend(["", "<details>", f"<summary>{issue} · {len(group)} notes</summary>", "", *group, "", "</details>"])
-    body = "\n".join([MARKER, "### Left open", "", *visible])
+    heading = "### Proposed next steps"
+    top = []
+    if proposal is not None:
+        top = proposal_lines(proposal, proposal_ids(rows))
+    elif old and heading in old["body"].splitlines() and {r for r in old["body"].splitlines() if r.startswith("- ")} == set(rows):
+        top = old["body"].partition(heading+"\n")[2].partition("### Left open")[0].strip().splitlines()
+    body = "\n".join([MARKER, *([heading, *top, ""] if top else []), "### Left open", "", *visible])
     if rows or old:
         upsert(repo, parent, old, body)
     return rows
 
 
-def reconcile_parent(repo, parent, issues, unverified=()):
+def reconcile_parent(repo, parent, issues, unverified=(), proposal=None):
     # Independent clones can race on a GitHub comment. Rebuild from durable per-PR notes.
     with locked(storage() / "parents" / f"{parent}.lock"):
         rollups = managed_comments(repo, parent, MARKER)
@@ -227,7 +263,7 @@ def reconcile_parent(repo, parent, issues, unverified=()):
             prefix = row_prefix(repo, issue, pr) + "[unverified]"
             if not any(row.startswith(prefix) for row in rows):
                 rows.append(prefix + " — the runner could not match the landed commit to a verified finish.")
-        result = write_rollup(repo, parent, old, rows)
+        result = write_rollup(repo, parent, old, rows, proposal)
         # Separate hosts can both create the initial rollup. Retire only duplicate
         # managed comments after the canonical copy contains all recovered rows.
         for duplicate in rollups[1:]:

@@ -20,7 +20,7 @@ def remaining(review):
                 if decision["action"] == "remaining":
                     finding = entry["findings"][key]
                     items[key] = dict(trigger=finding["trigger"], consequence=finding["consequence"],
-                                      detail=disposition_line(finding, decision))
+                                      detail=disposition_line(finding, decision, key))
                 else:
                     items.pop(key, None)
     return items
