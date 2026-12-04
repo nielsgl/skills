@@ -100,7 +100,7 @@ class RepairScopeTest(unittest.TestCase):
 
 
 OK = dict(report=dict(verdict="approve", findings=[]))
-FINDING = dict(level="blocker", method="ran", trigger_type="normal", basis="new", base_run="", head_run="", owner_check="", evidence="product:1 returns wrong value",
+FINDING = dict(stop_reason="crash_or_hang", stop_run="run product → hangs", input_case="other", level="blocker", method="ran", trigger_type="normal", basis="new", base_run="", head_run="", owner_check="", evidence="product:1 returns wrong value",
                required_outcome=False, criterion_quote="", irrecoverable_data_loss=False, prior_id="",
                location="product:1", trigger="open", consequence="wrong output")
 BUG = dict(report=dict(verdict="changes_required", findings=[FINDING]))
@@ -138,7 +138,7 @@ class ReviewSequenceTest(unittest.TestCase):
                 pr = dict(number=8,headRefOid=head,body="claims")
                 level = case.split("_")[0] if case.startswith(("noted","minor")) else "blocker"
                 report = dict(report=dict(verdict="changes_required" if level=="blocker" else "approve",
-                                          findings=[dict(FINDING, level=level)]))
+                                          findings=[dict(FINDING, level=level, stop_reason="crash_or_hang" if level=="blocker" else "none")]))
                 def fake(name,*args):
                     if name=="claude" and case=="unavailable":
                         return {"error":"offline"}

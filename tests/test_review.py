@@ -11,6 +11,18 @@ class ReviewTest(unittest.TestCase):
         for value in ("LGTM", dict(valid, findings=[{}])):
             with self.assertRaises(ValueError):
                 validate(value)
+    def test_final_gate_uses_observed_effect_and_exact_input(self):
+        from delivery import stops_merge, STOP_REASONS
+        from test_delivery import FINDING
+        for reason in STOP_REASONS:
+            finding = dict(FINDING, level="minor", required_outcome=True, stop_reason=reason,
+                           stop_run="run the check → observed result",input_case="unlisted_free_form")
+            self.assertEqual(stops_merge(finding),reason in {"data_destroyed","data_exposed","crash_or_hang"})
+            self.assertFalse(stops_merge(dict(finding,trigger_type="forced")))
+            self.assertFalse(stops_merge(dict(finding,stop_run="")))
+            report = validate(dict(verdict="approve",findings=[dict(finding,criterion_quote="named example")],verification_limits=[]))
+            self.assertFalse(report["findings"][0]["required_outcome"])
+
     def test_compatibility(self):
         self.assertTrue(legacy_approval("**LGTM**"))
         self.assertFalse(legacy_approval("example: LGTM"))

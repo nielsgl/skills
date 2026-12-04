@@ -15,6 +15,10 @@ LEVELS = ("blocker", "minor", "noted")
 FIELDS = {k: {"type":"string"} for k in ("location","trigger","consequence","evidence","criterion_quote","prior_id","base_run","head_run","owner_check")}
 for key, choices in {"basis":["new","unfixed","regression"], "level":LEVELS, "trigger_type":["normal","forced"], "method":["ran","traced"]}.items():
     FIELDS[key] = {"type":"string", "enum":list(choices)}
+STOP_REASONS = ("none", "listed_check", "default_branch", "data_destroyed", "data_exposed", "crash_or_hang", "binding_rule", "missing_evidence")
+FIELDS["stop_reason"] = {"type":"string", "enum":list(STOP_REASONS)}
+FIELDS["stop_run"] = {"type":"string"}
+FIELDS["input_case"] = {"type":"string", "enum":["listed_free_form","unlisted_free_form","other_variation","other"]}
 FIELDS["required_outcome"] = {"type":"boolean"}
 FIELDS["irrecoverable_data_loss"] = {"type":"boolean"}
 FINDING = {"type":"object","additionalProperties":False,"properties":FIELDS,"required":list(FIELDS)}
@@ -44,10 +48,13 @@ def validate(report):
             if spec["type"] == "boolean":
                 need(type(value) is bool, f"Expected a boolean for {key}")
             else:
-                need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id","base_run","head_run","owner_check"})
+                need(isinstance(value, str) and (value.strip() or key in {"criterion_quote","prior_id","base_run","head_run","owner_check","stop_run"})
                      and value in spec.get("enum", [value]), f"Invalid {key}")
         item = dict(item, original_level=item["level"], original_basis=item["basis"])
         item["required_outcome"] = item["required_outcome"] and bool(item["criterion_quote"].strip())
+        if item["input_case"] in {"unlisted_free_form", "other_variation"}:
+            item["required_outcome"] = False
+        need(item["stop_reason"] == "none" or item["stop_run"].strip(), "Supply the run supporting the stop reason")
         level = item["level"]
         if item["trigger_type"] == "forced":
             level = "blocker" if item["irrecoverable_data_loss"] else "noted"
@@ -333,6 +340,17 @@ def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None
     report["verdict"] = "changes_required" if any(f["level"] == "blocker" for f in kept) else "approve"
 
 
+def stops_merge(finding):
+    reason = finding["stop_reason"]
+    if finding["trigger_type"] != "normal" or finding["method"] != "ran" or not finding["stop_run"].strip():
+        return False
+    if finding["input_case"] == "unlisted_free_form":
+        return reason in {"data_destroyed", "data_exposed", "crash_or_hang"}
+    if finding["input_case"] == "other_variation" and reason == "listed_check":
+        return False
+    return reason in STOP_REASONS and reason != "none"
+
+
 def combine_reports(stage, reports, prior):
     """Keep the original finding ID on a failed fix; preserve each provider's raw report."""
     def signature(f):
@@ -342,6 +360,7 @@ def combine_reports(stage, reports, prior):
     known = {}
     combined = {}
     blocker_reviewers = {}
+    stop_reports = {}
     for name, response in reports.items():
         for i, finding in enumerate(response.get("report", {}).get("findings", []), 1):
             key = finding.get("prior_id")
@@ -350,6 +369,8 @@ def combine_reports(stage, reports, prior):
             known[signature(finding)] = key
             if finding["level"] == "blocker":
                 blocker_reviewers.setdefault(key, set()).add(name)
+            if stops_merge(finding):
+                stop_reports.setdefault(key, []).append(dict(reviewer=name, reason=finding["stop_reason"], run=finding["stop_run"]))
             previous = combined.get(key)
             if (previous is None or LEVELS.index(finding["level"]) < LEVELS.index(previous["level"])
                     or (finding["level"] == previous["level"] == "noted" and finding.get("scope_lowered")
@@ -357,6 +378,8 @@ def combine_reports(stage, reports, prior):
                 combined[key] = finding
     for key, reviewers in blocker_reviewers.items():
         combined[key] = dict(combined[key], blocker_reviewers=sorted(reviewers))
+    for key, evidence in stop_reports.items():
+        combined[key] = dict(combined[key], stop_reports=evidence)
     return combined
 
 
@@ -388,6 +411,12 @@ def review(area, s, c, pr, opt):
     final = old.get("look") in {"check2", "late", "landing_check", "owner_check"}
     need(not fixed or (changed and (not final or authorized)), "A fix needs a changed commit before the final check")
     need(not remaining or final, "Fix confirmed blockers before the final check")
+    for key, decision in decisions.items():
+        if final and decision["action"] in {"remaining", "listed"}:
+            finding = pending[key]
+            stop = finding.get("stop_reports") or stops_merge(finding)
+            decisions[key] = dict(decision, action="remaining" if stop else "listed")
+    remaining = any(d["action"] == "remaining" for d in decisions.values())
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
                   pr=pr["number"], head=head, pending={})
     history = result.setdefault("history", [])
@@ -456,7 +485,7 @@ def review(area, s, c, pr, opt):
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
     if stage == "landing_check":
         scope += f" Landing repair: {cause}. Worker evidence: {opt.checks}"
-    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Ticket regression reference (T) {regression_reference}. Head {head}. Merged default branch {merged_default} (D). Earlier default branch {earlier_default} (E). {default_rule} Issue: {json.dumps(context)}\n"
+    prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Ticket regression reference (T) {regression_reference}. Head {head}. Merged default branch {merged_default} (D). Earlier default branch {earlier_default} (E). Current default-branch tip {upstream}. {default_rule} Issue: {json.dumps(context)}\n"
               f"Earlier fixed inputs: {json.dumps({k: f['trigger'] for k, f in fixed_inputs.items()})}\nPrior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
     required = c["review"]["required"]
@@ -469,6 +498,11 @@ def review(area, s, c, pr, opt):
         if stage != "broad" and "report" in response:
             scope_report(response["report"], prior, regression_reference, head, fixed_inputs, merged_default, earlier_default)
         for finding in response.get("report", {}).get("findings", []):
+            if finding.get("stop_reason") == "default_branch" and not all(
+                sha in finding["stop_run"] for sha in (upstream, head)
+            ):
+                finding["unsupported_stop_reason"] = finding["stop_reason"]
+                finding["stop_reason"] = "none"
             if finding["required_outcome"] and not quotes_requirement(context["body"], finding["criterion_quote"]):
                 # Preserve the defect for triage without giving an unsupported quote extra authority.
                 finding["required_outcome"] = False

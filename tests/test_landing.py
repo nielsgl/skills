@@ -80,6 +80,38 @@ class LandingTest(unittest.TestCase):
     def invoke(self):
         return land(self.area,self.s,self.c,self.opt)
 
+    def final_disposition(self, reason, input_case):
+        from delivery import review
+        from left_open import review_summary
+        from test_delivery import FINDING
+        finding = dict(FINDING, stop_reason=reason, stop_run="replay → observed failure" if reason!="none" else "",
+                       input_case=input_case, required_outcome=False)
+        self.proof.update(look="check2", next="triage", pending={"check2-1":finding})
+        self.proof["history"][-1]["stage"] = "check2"
+        save(self.area/"review.json",self.proof)
+        decisions = self.area/"choices"
+        save(decisions, {"check2-1":dict(action="remaining", evidence="confirmed on final commit")})
+        review(self.area,self.s,self.c,self.pr,SimpleNamespace(decisions=decisions))
+        self.opt.left_open, counts = review_summary(self.area,9,None)
+        self.assertEqual(counts["listed"]["blocker"],1)
+
+    def test_final_blocker_without_stop_reason_lands(self):
+        self.final_disposition("none","other")
+        self.assertEqual(self.invoke()["outcome"],"merged")
+        self.assertIn("[blocker]",self.comments[-1]["body"])
+
+    def test_unlisted_input_with_wrong_saved_value_lands(self):
+        self.final_disposition("binding_rule","unlisted_free_form")
+        self.assertEqual(self.invoke()["outcome"],"merged")
+
+    def test_each_recorded_reason_waits(self):
+        from delivery import STOP_REASONS
+        for reason in STOP_REASONS[1:]:
+            with self.subTest(reason=reason):
+                self.final_disposition(reason,"other")
+                self.assertEqual(self.invoke()["outcome"],"waiting_for_human")
+                self.assertEqual(self.merge_calls,0)
+
     def test_local_checks_and_interrupted_merge(self):
         self.interrupt = True
         with self.assertRaises(OSError):
