@@ -55,7 +55,7 @@ class ProviderOptionsTest(unittest.TestCase):
                     import json
                     from pathlib import Path
                     self.assertIn("Bash", args[args.index("--tools")+1].split(","))
-                    self.assertNotIn("Bash", args[args.index("--allowedTools")+1].split(","))
+                    self.assertIn("Bash", args[args.index("--allowedTools")+1].split(","))
                     config = json.loads(args[args.index("--settings")+1])["sandbox"]
                     self.assertTrue(config["enabled"] and config["failIfUnavailable"] and config["autoAllowBashIfSandboxed"])
                     self.assertFalse(config["allowUnsandboxedCommands"])

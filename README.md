@@ -16,7 +16,7 @@ The pack needs Git, authenticated GitHub CLI, and Python 3.11+ (a locally instal
 
 ## Verification
 
-Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fixtures simulate GitHub and provider responses. Set `PACK_LIVE_BACKGROUND=1` to exercise background-job cleanup with both signed-in reviewers. Set `PACK_LIVE_PARALLEL=1` to exercise overlapping tickets with Claude. They do not certify a repository's live CI or permissions.
+Run `python3 -m unittest discover -s tests` with Python 3.11 or later. Local fixtures simulate GitHub and provider responses. Set `PACK_LIVE_SANDBOX=1` to check Claude’s sandboxed shell, scratch writes and loopback access. Set `PACK_LIVE_BACKGROUND=1` to exercise background-job cleanup with both signed-in reviewers. Set `PACK_LIVE_PARALLEL=1` to exercise overlapping tickets with Claude. They do not certify a repository's live CI or permissions.
 
 Projects can adopt the pack before CI exists. Omit the CI table during setup and record the checks you can run locally. Delivery reports `ready_pr` or `waiting_for_human` with `ci: unconfigured` after applicable local checks and review. Add the real workflow and expected job names when the CI ticket lands.
 

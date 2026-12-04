@@ -129,8 +129,11 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
                 existing_orphans = {int(pid) for pid, parent in (row.split() for row in parents.splitlines()) if parent == "1"}
             if cancelled and cancelled():
                 raise InterruptedError("Review interrupted")
+            env = dict(os.environ, PACK_REVIEW_PROCESS=token)
+            if args[0] == "claude":
+                env["CLAUDE_CODE_TMPDIR"] = str(scratch)
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
-                                       env=dict(os.environ, PACK_REVIEW_PROCESS=token))
+                                       env=env)
             deadline = time.monotonic() + timeout
             pending = b""
             try:

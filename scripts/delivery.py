@@ -72,7 +72,9 @@ def validate(report):
 
 
 def provider(name, prompt, timeout, settings, cancelled=None, session_name="Claude review"):
-    with tempfile.TemporaryDirectory() as directory:
+    # Claude falls back to a shared writable temp directory when its path is long.
+    temp_root = "/tmp" if name == "claude" else None
+    with tempfile.TemporaryDirectory(dir=temp_root, prefix="rv-") as directory:
         schema = Path(directory) / "schema.json"
         output = Path(directory) / "result.json"
         schema.write_text(json.dumps(SCHEMA))
@@ -101,12 +103,10 @@ def provider(name, prompt, timeout, settings, cancelled=None, session_name="Clau
             sandbox = dict(enabled=True, autoAllowBashIfSandboxed=True, allowUnsandboxedCommands=False,
                            failIfUnavailable=True, network=dict(allowLocalBinding=True, allowedDomains=["localhost","127.0.0.1"]),
                            filesystem=dict(allowWrite=[str(scratch)], denyWrite=[str(Path.cwd().resolve()), str(common)]))
-            prompt += ("\nClaude shell: use sandboxed Bash for read-only commands. In dontAsk mode output "
-                       "redirection may be refused before execution. Use inline scripts and print to stdout.")
             metadata.update(session_id=str(uuid4()), session_name=session_name)
             args = ["claude", "-p", "--session-id", metadata["session_id"], "--name", session_name, "--strict-mcp-config",
                     "--setting-sources", "", "--settings", json.dumps({"sandbox":sandbox, "autoMemoryEnabled":False}),
-                    "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob",
+                    "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob,Bash",
                     "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--json-schema", json.dumps(SCHEMA)]
         options = []
         if settings["model"]:

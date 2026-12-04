@@ -37,21 +37,20 @@ class PinnedCommandsTest(unittest.TestCase):
         repo = dict(nameWithOwner="a/b", defaultBranchRef=dict(name="trunk"))
         with fixture() as area, patch("pack.gh",return_value=repo), patch("pack.claim"), patch("pack.claim_login"), patch("pack.require_ready"):
             a = begin(4,"A")
-            barrier = area/"barrier"
-            barrier.mkdir()
+            marker = "overlap-" + area.name
             probe = Path(a["worktree"])/"overlap.py"
-            probe.write_text("import pathlib, sys, time\np=pathlib.Path(sys.argv[1])\n(p/'started').touch()\n"
+            probe.write_text(f"import pathlib, sys, time\np=pathlib.Path(sys.argv[1])\n(p/{marker!r}).touch()\n"
                              f"for _ in range(300):\n if pathlib.Path({str(area/'continue')!r}).exists(): break\n time.sleep(.2)\n")
             prompt = ("Execute python3 overlap.py SCRATCH replacing SCRATCH with your supplied absolute scratch path. "
                       "After that command completes run git status. Return an empty findings list.")
             code = ("from delivery import provider; import json,sys; "
                     "print(json.dumps(provider('claude',sys.argv[1],150,dict(model='',effort=''))))")
-            env = dict(os.environ,PYTHONPATH=str(Path(a["pack"])/"scripts"),TMPDIR=str(barrier))
+            env = dict(os.environ,PYTHONPATH=str(Path(a["pack"])/"scripts"))
             with subprocess.Popen([sys.executable,"-c",code,prompt],cwd=a["worktree"],env=env,
                                   stdout=subprocess.PIPE,text=True) as proc:
                 try:
                     deadline = time.monotonic()+120
-                    while not list(barrier.glob("*/scratch/started")):
+                    while not list(Path("/tmp").glob(f"rv-*/scratch/{marker}")):
                         self.assertIsNone(proc.poll(),"Claude stopped before the overlap")
                         self.assertLess(time.monotonic(),deadline,"Claude did not enter the sandboxed command")
                         time.sleep(.2)

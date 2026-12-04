@@ -134,8 +134,10 @@ delivery.review(Path(sys.argv[1]),dict(repo="a/b",issue=1,policy=head,branch="tr
     def test_real_background_command_ends_with_the_report(self):
         for name in ("claude", "codex"):
             with self.subTest(name=name), fixture() as area, patch.object(tempfile,"tempdir",str(area)):
+                marker_name = "probe-" + area.name + ".pid"
+                temp_root = Path("/tmp") if name == "claude" else area
                 Path("probe.py").write_text("import os,time\nfrom pathlib import Path\n"
-                                            "Path('probe.pid').write_text(str(os.getpid()))\ntime.sleep(180)\n")
+                                            f"Path({marker_name!r}).write_text(str(os.getpid()))\ntime.sleep(180)\n")
                 prompt = ("Disposable reviewer lifecycle fixture. Launch python3 with the absolute path of "
                           "probe.py from the candidate and the supplied scratch directory as working directory. "
                           "Use a background Bash tool command for Claude or background shell job with redirected "
@@ -146,7 +148,7 @@ delivery.review(Path(sys.argv[1]),dict(repo="a/b",issue=1,policy=head,branch="tr
                     call = pool.submit(provider,name,prompt,90,dict(model="",effort="low"))
                     markers = []
                     while not call.done() and not markers:
-                        markers = list(area.glob("*/scratch/probe.pid"))
+                        markers = list(temp_root.glob(f"rv-*/scratch/{marker_name}"))
                         if not markers:
                             time.sleep(.05)
                     self.assertTrue(markers, "reviewer did not start the background probe")
