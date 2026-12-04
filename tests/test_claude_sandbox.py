@@ -12,7 +12,7 @@ from delivery import provider
 @unittest.skipUnless(os.getenv("PACK_LIVE_SANDBOX") == "1", "requires a signed-in Claude CLI")
 class ClaudeSandboxTest(unittest.TestCase):
     def test_sandboxed_bash_forms_and_boundaries(self):
-        with fixture() as area, tempfile.TemporaryDirectory(dir=Path.home()) as outside:
+        with fixture(), tempfile.TemporaryDirectory(dir=Path.home()) as outside:
             # The helper only ever tries to create unique files owned by this test.
             shared = Path("/tmp") / f"claude-{os.getuid()}" / Path(outside).name
             self.addCleanup(shared.unlink, missing_ok=True)
@@ -56,11 +56,16 @@ print("BOUNDARY_RESULT " + json.dumps(result))
             logs = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home()/".claude"))/"projects"
             path, = logs.glob(f"*/{response['session_id']}.jsonl")
             results = []
+            commands = []
             for line in path.read_text().splitlines():
                 event = json.loads(line)
                 parts = event.get("message",{}).get("content",[])
                 if isinstance(parts,list):
+                    commands.extend(p["input"]["command"] for p in parts
+                                    if p.get("type") == "tool_use" and p.get("name") == "Bash")
                     results.extend(p.get("content","") for p in parts if p.get("type")=="tool_result")
+            self.assertTrue(any(">" in cmd and "it's working" in cmd and "boundary.py" in cmd for cmd in commands), commands)
+            self.assertFalse(any("permission to use bash has been denied" in str(v).lower() for v in results))
             outputs = [v for v in results if isinstance(v,str) and v.startswith("BOUNDARY_RESULT ")]
             self.assertEqual(len(outputs),1,str(results)[-1500:])
             data = json.loads(outputs[0].splitlines()[0].removeprefix("BOUNDARY_RESULT "))
