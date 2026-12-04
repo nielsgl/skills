@@ -88,6 +88,22 @@ class TrackerTest(TestCase):
             with self.assertRaises(ValueError):
                 write_rollup("a/b",1,None,rows,[group,group])
 
+    def test_proposal_requires_blockers_and_minors_and_allows_notes(self):
+        from left_open import compact_rows, proposal_ids, write_rollup
+        rows = list(compact_rows("a/b", 3, 10, {"id": 55}, [
+            f"[{level}] finding <!-- finding {level}-1 -->" for level in ("blocker", "minor", "noted")]))
+        required = ["#3/blocker-1", "#3/minor-1"]
+        self.assertEqual(proposal_ids(rows), set(required))
+        self.assertEqual(proposal_ids(rows[-1:]), set())
+        with patch("left_open.upsert"):
+            for ids in (required, required + ["#3/noted-1"], required[:1], required + ["#3/unknown"]):
+                group = dict(cause="Shared cause", ids=ids, action="leave", next_step="Monitor")
+                if ids in (required, required + ["#3/noted-1"]):
+                    write_rollup("a/b", 1, None, rows, [group])
+                else:
+                    with self.assertRaises(ValueError):
+                        write_rollup("a/b", 1, None, rows, [group])
+
     def test_author_base_replay_lists_and_counts_lowered_blockers(self):
         from types import SimpleNamespace
         from delivery import review, combine_reports

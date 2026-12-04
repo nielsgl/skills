@@ -188,11 +188,18 @@ def item_priority(value):
     return next((i for i, label in enumerate(levels) if value.startswith(label)), len(levels))
 
 
-def proposal_ids(rows):
-    return {ref for row in rows for ref in re.findall(r"#\d+/[\w-]+", row.partition(" [Details")[0])}
+def proposal_ids(rows, levels=("blocker", "minor")):
+    ids = set()
+    for row in rows:
+        item = row.partition(" — ")[2].partition(" [Details")[0]
+        if item.startswith(tuple(f"[{level}] " for level in levels)):
+            refs = re.search(r"(?: #\d+/[\w-]+(?:,|$))+$", item)
+            if refs:
+                ids.update(re.findall(r"#\d+/[\w-]+", refs[0]))
+    return ids
 
 
-def proposal_lines(groups, expected):
+def proposal_lines(groups, expected, optional):
     need(isinstance(groups,list), "Supply an array of proposed causes")
     seen, causes, lines = set(), set(), []
     for group in groups:
@@ -206,7 +213,7 @@ def proposal_lines(groups, expected):
         lines.append(f"* **{cause}** ({', '.join(ids)}) — {action}: {line(group['next_step'])}")
         seen.update(ids)
         causes.add(cause.casefold())
-    need(seen == expected, "Proposal IDs must cover the current findings exactly")
+    need(expected <= seen <= expected | optional, "Proposal IDs must cover every blocker and minor and may include current notes")
     return lines
 
 
@@ -226,7 +233,7 @@ def write_rollup(repo, parent, old, rows, proposal=None):
     heading = "### Proposed next steps"
     top = []
     if proposal is not None:
-        top = proposal_lines(proposal, proposal_ids(rows))
+        top = proposal_lines(proposal, proposal_ids(rows), proposal_ids(rows, ("noted",)))
     elif old and heading in old["body"].splitlines() and {r for r in old["body"].splitlines() if r.startswith("- ")} == set(rows):
         top = old["body"].partition(heading+"\n")[2].partition("### Left open")[0].strip().splitlines()
     body = "\n".join([MARKER, *([heading, *top, ""] if top else []), "### Left open", "", *visible])
