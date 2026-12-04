@@ -19,7 +19,10 @@ def remaining(review):
             for key, decision in entry["decisions"].items():
                 if decision["action"] == "remaining":
                     finding = entry["findings"][key]
-                    items[key] = dict(trigger=finding["trigger"], consequence=finding["consequence"],
+                    reasons = sorted({proof["reason"] for proof in finding.get("stop_reports", [])})
+                    if not reasons and finding.get("stop_reason"):
+                        reasons = [finding["stop_reason"]]
+                    items[key] = dict(reasons=reasons, trigger=finding["trigger"], consequence=finding["consequence"],
                                       detail=disposition_line(finding, decision, key))
                 else:
                     items.pop(key, None)
@@ -36,7 +39,8 @@ def card(pr, items, *, repair=True, accept=True):
     digest = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
     lines = [f"Choose how to resolve the following blockers ({digest}) on {pr['url']} at {pr['headRefOid']}?"]
     for key, item in sorted(items.items()):
-        lines.append(f"- {short(key, 36)}: {short(item['trigger'], 80)} → {short(item['consequence'], 80)}")
+        reasons = ", ".join(item.get("reasons", [])) or "reason unrecorded"
+        lines.append(f"- {short(key, 36)} [{reasons}]: {short(item['trigger'], 80)} → {short(item['consequence'], 80)}")
     if accept:
         lines.extend(["", f"To accept all of them and merge, reply: {REPLY}"])
     if repair:

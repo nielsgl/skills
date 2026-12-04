@@ -10,11 +10,12 @@ from acceptance import REPAIR, REPLY, card, verify, remaining
 
 class OwnerChatTest(TestCase):
     def test_long_blocker_shows_both_parts_on_one_line(self):
-        item = dict(trigger="open\n" * 100, consequence="lost\n" * 100, detail="full evidence")
+        item = dict(trigger="open\n" * 100, consequence="lost\n" * 100, detail="full evidence", reasons=["data_destroyed"])
         pr = dict(url="PR", headRefOid="a"*40)
         text = card(pr, {"B1":item})
         line, = [line for line in text.splitlines() if line.startswith("- ")]
         self.assertLessEqual(len(line), 203)
+        self.assertIn("[data_destroyed]", line)
         self.assertIn("… → lost", line)
         self.assertNotIn("full evidence", text)
         self.assertNotEqual(text, card(pr, {"B1":dict(item,trigger=item["trigger"]+"again")}))

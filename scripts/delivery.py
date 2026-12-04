@@ -54,7 +54,9 @@ def validate(report):
         item["required_outcome"] = item["required_outcome"] and bool(item["criterion_quote"].strip())
         if item["input_case"] in {"unlisted_free_form", "other_variation"}:
             item["required_outcome"] = False
-        need(item["stop_reason"] == "none" or item["stop_run"].strip(), "Supply the run supporting the stop reason")
+        if item["stop_reason"] != "none" and not item["stop_run"].strip():
+            item["unsupported_stop_reason"] = item["stop_reason"]
+            item["stop_reason"] = "none"
         level = item["level"]
         if item["trigger_type"] == "forced":
             level = "blocker" if item["irrecoverable_data_loss"] else "noted"
@@ -342,8 +344,10 @@ def scope_report(report, prior, base, head, fixed_inputs=(), merged_default=None
 
 def stops_merge(finding):
     reason = finding["stop_reason"]
-    if finding["trigger_type"] != "normal" or finding["method"] != "ran" or not finding["stop_run"].strip():
+    if not finding["stop_run"].strip():
         return False
+    if finding["trigger_type"] == "forced":
+        return reason == "data_destroyed" and finding["irrecoverable_data_loss"]
     if finding["input_case"] == "unlisted_free_form":
         return reason in {"data_destroyed", "data_exposed", "crash_or_hang"}
     if finding["input_case"] == "other_variation" and reason == "listed_check":

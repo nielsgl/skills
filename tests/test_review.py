@@ -23,6 +23,25 @@ class ReviewTest(unittest.TestCase):
             report = validate(dict(verdict="approve",findings=[dict(finding,criterion_quote="named example")],verification_limits=[]))
             self.assertFalse(report["findings"][0]["required_outcome"])
 
+    def test_traced_stops_and_forced_irrecoverable_loss(self):
+        from delivery import stops_merge
+        from test_delivery import FINDING
+        for reason in ("binding_rule", "missing_evidence", "data_destroyed"):
+            self.assertTrue(stops_merge(dict(FINDING, method="traced", stop_reason=reason)))
+        forced = dict(FINDING, method="traced", trigger_type="forced", stop_reason="data_destroyed")
+        self.assertTrue(stops_merge(dict(forced, irrecoverable_data_loss=True)))
+        self.assertFalse(stops_merge(dict(forced, irrecoverable_data_loss=False)))
+        self.assertFalse(stops_merge(dict(forced, irrecoverable_data_loss=True, stop_reason="data_exposed")))
+
+    def test_missing_stop_evidence_preserves_the_review(self):
+        from test_delivery import FINDING
+        report = validate(dict(verdict="changes_required", verification_limits=[],
+                               findings=[dict(FINDING, stop_reason="binding_rule", stop_run="  "), FINDING]))
+        unsupported, supported = report["findings"]
+        self.assertEqual((unsupported["stop_reason"], unsupported["unsupported_stop_reason"]), ("none", "binding_rule"))
+        self.assertEqual((unsupported["level"], supported["stop_reason"]), ("blocker", FINDING["stop_reason"]))
+        self.assertEqual(report["verdict"], "changes_required")
+
     def test_compatibility(self):
         self.assertTrue(legacy_approval("**LGTM**"))
         self.assertFalse(legacy_approval("example: LGTM"))
