@@ -443,7 +443,9 @@ def review(area, s, c, pr, opt):
     head = pr["headRefOid"]
     need(not old or old["pr"] == pr["number"], "Existing review belongs to another PR")
     changed = bool(old and head != old["head"])
-    authorized = old.get("next") == "owner_repair"
+    authorized = old.get("next") in {"auto_repair", "owner_repair"}
+    if authorized and not changed and (opt.decisions is None or old["next"] == "auto_repair"):
+        return old
     if authorized:
         need(changed and opt.decisions and opt.checks.strip(), "Commit the authorized repair and supply its dispositions and checks")
     if old and not changed and (old["next"] == "done" or opt.decisions is None):
@@ -462,13 +464,17 @@ def review(area, s, c, pr, opt):
     fixed = any(d["action"] == "fixed" for d in decisions.values())
     remaining = any(d["action"] == "remaining" for d in decisions.values())
     cause = getattr(opt, "cause", None)
-    final = old.get("look") in {"check2", "late", "landing_check", "owner_check"}
+    final = old.get("look") in {"check2", "late", "landing_check", "auto_check", "owner_check"}
     need(not fixed or (changed and (not final or authorized)), "A fix needs a changed commit before the final check")
     need(not remaining or final, "Fix confirmed blockers before the final check")
     for key, decision in decisions.items():
         if final and decision["action"] in {"remaining", "listed"}:
             finding = pending[key]
-            stop = finding.get("stop_reports") or stops_merge(finding)
+            if (decision["action"] == "remaining" and finding["required_outcome"] and finding["stop_reason"] == "none"
+                    and not finding.get("stop_reports") and finding["input_case"] not in {"unlisted_free_form", "other_variation"}):
+                finding = pending[key] = dict(finding, stop_reason="listed_check", inferred_stop_reason=True,
+                                              stop_run=decision["evidence"])
+            stop = finding.get("stop_reports") or finding.get("inferred_stop_reason") or stops_merge(finding)
             decisions[key] = dict(decision, action="remaining" if stop else "listed")
     remaining = any(d["action"] == "remaining" for d in decisions.values())
     result = dict(old, repo=s["repo"], issue=s["issue"], revision=s["revision"], policy=s["policy"],
@@ -482,7 +488,15 @@ def review(area, s, c, pr, opt):
     if remaining:
         result["remaining_blockers"] = True
     if authorized:
-        need(fixed and not remaining, "Repair the authorized blockers before the extra check")
+        need(all(d["action"] == "fixed" for d in decisions.values()), "Repair the authorized blockers before the extra check")
+    if remaining and old.get("look") in {"check2", "late", "landing_check"} and not old.get("auto_repair") and not old.get("owner_repair"):
+        need(not changed, "Confirm stop findings on the final checked head before editing")
+        result.update(next="auto_repair", auto_repair=head, remaining_blockers=False, pending={
+            key: pending[key] for key, d in decisions.items() if d["action"] == "remaining"
+        })
+        result.pop("checked_head", None)
+        save(path, result)
+        return result
     if old and not changed:
         return qualify(path, result)
     upstream = f"refs/remotes/origin/{s['branch']}"
@@ -498,12 +512,19 @@ def review(area, s, c, pr, opt):
             history.append(dict(stage="carry_forward", base=base, head=head))
             return qualify(path, result)
         if authorized:
-            stage = "owner_check"
+            stage = "auto_check" if old["next"] == "auto_repair" else "owner_check"
+            result["remaining_blockers"] = False
         elif final:
-            need(old["look"] not in {"landing_check","owner_check"} and cause, "No ticket edits after the final check without an unused landing repair")
+            need(old["look"] not in {"landing_check","owner_check"} and cause and
+                 not any(entry["stage"] == "landing_check" for entry in history), "No ticket edits after the final check without an unused landing repair")
             need(opt.checks.strip(), "Give the failed check or conflict and the new check results via --checks")
             if cause == "conflict-resolution":
                 need(only_upstream_merges(base, head, upstream), "Expected a default-branch merge resolution")
+            if cause == "failed-required-check":
+                failure_path = area / "failed-required-check.json"
+                failure = read(failure_path) if failure_path.exists() else {}
+                need(failure.get("head") == old.get("head") and failure.get("pr") == pr["number"] and failure.get("checks"),
+                     "A configured check must have failed on the previously reviewed head; run finish on that head before editing")
             stage = "landing_check"
         elif fixed:
             need(getattr(opt, "checks", "").strip(), "Record affected checks via --checks")
@@ -517,7 +538,7 @@ def review(area, s, c, pr, opt):
     regression_reference = base
     prior = dict(pending)
     fixed_inputs = {}
-    if stage in {"check1", "check2", "owner_check"}:
+    if stage in {"check1", "check2", "auto_check", "owner_check"}:
         regression_reference = next((entry["head"] for entry in history if entry["stage"] == "broad"), None)
         need(regression_reference, "Cannot identify the commit examined by broad review")
         for entry in history:
@@ -571,7 +592,7 @@ def review(area, s, c, pr, opt):
                     response.pop(field, None)
     save(area / f"{stage}-{head}-reports.json", reports)
     unavailable = area / "review-unavailable.json"
-    if "report" not in reports[required] or (stage == "owner_check" and any("report" not in r for r in reports.values())):
+    if "report" not in reports[required] or (stage in {"auto_check", "owner_check"} and any("report" not in r for r in reports.values())):
         from left_open import missing_reports
         failures = missing_reports(stage, reports)
         save(unavailable, dict(pr=pr["number"], failures=failures))

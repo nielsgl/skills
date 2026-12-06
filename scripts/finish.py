@@ -1,10 +1,12 @@
 """Report a ready PR after the exact reviewed candidate passes expected CI jobs."""
 import time
 
-from pack import gh, need, read
+from pack import gh, need, read, save
 
 
-def ci_status(s, c, pr, base=None):
+def ci_status(s, c, pr, base=None, failure_path=None):
+    if failure_path:
+        failure_path.unlink(missing_ok=True)
     repo = s["repo"]
     workflow = c["ci"]["workflow"]
     endpoint = f"repos/{repo}/actions/workflows/{workflow}/runs"
@@ -23,7 +25,7 @@ def ci_status(s, c, pr, base=None):
     need(matched, "No matching pull-request CI run after five minutes")
     latest = max(matched, key=lambda r: (r["run_number"], r["run_attempt"]))
     need(latest["pull_requests"], "Latest CI run has no PR association; cannot verify the candidate")
-    need(latest["status"] == "completed" and latest["conclusion"] == "success",
+    need(latest["status"] == "completed",
          f"CI {latest['status']}/{latest['conclusion']}: {latest['html_url']}")
     if base is not None:
         need(any(p["number"] == pr["number"] and p["base"]["ref"] == s["branch"] and p["base"].get("sha") == base
@@ -32,6 +34,11 @@ def ci_status(s, c, pr, base=None):
     pages = gh("api", "--paginate", "--slurp",
                f"repos/{repo}/actions/runs/{latest['id']}/attempts/{latest['run_attempt']}/jobs?per_page=100")
     jobs = [job for page in pages for job in page["jobs"]]
+    failed = [j["name"] for j in jobs if j["name"] in c["ci"]["required_checks"]
+              and j["status"] == "completed" and j["conclusion"] in {"failure", "timed_out"}]
+    if failure_path and failed:
+        save(failure_path, dict(pr=pr["number"], head=pr["headRefOid"], checks=failed, run=latest["html_url"]))
+    need(latest["conclusion"] == "success", f"CI {latest['status']}/{latest['conclusion']}: {latest['html_url']}")
     for name in c["ci"]["required_checks"]:
         matches = [j for j in jobs if j["name"] == name]
         need(matches and all(j["status"] == "completed" and j["conclusion"] == "success" for j in matches),
@@ -75,7 +82,7 @@ def finish(area, state, c, pr, opt):
     waiting = owner_evidence(area,state,c,pr,result,opt)
     if waiting:
         return waiting
-    checks = ci_status(state, c, pr, pr["baseRefOid"]) if c["ci"]["workflow"] else "unconfigured"
+    checks = ci_status(state, c, pr, pr["baseRefOid"], area / "failed-required-check.json") if c["ci"]["workflow"] else "unconfigured"
     issue = gh("api", f"repos/{state['repo']}/issues/{opt.issue}")
     need(issue["state"] == "open", "Ticket no longer open")
     names = {label["name"] for label in issue["labels"]}

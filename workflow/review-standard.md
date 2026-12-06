@@ -8,7 +8,7 @@ For each finding report the location, exact trigger, normal or forced, observed 
 - **Minor.** A real defect in normal use with a small effect. Report at most five.
 - **Noted.** Everything else, including hardening, another ticket's work and forced conditions such as simultaneous actions, injected delays or faults, a changed clock, and state from an earlier commit on this branch. Report at most five.
 
-Set required_outcome only for an unmet criterion or required evidence listed in this ticket. Copy the exact clause into criterion_quote, otherwise leave it empty. Use approve when there are no blockers, even if minor or noted items remain.
+Set required_outcome only for an unmet criterion or required evidence listed in this ticket. A true required_outcome must carry listed_check for a failing criterion or missing_evidence for absent proof. Copy the exact clause into criterion_quote, otherwise leave it empty. Use approve when there are no blockers, even if minor or noted items remain.
 
 When a criterion gives examples, verify the author’s named check uses the exact ticket input, including any stored text it acts on. The examples must work as written and the named check must pass on the final commit. A failing variation has its own severity and leaves required_outcome false.
 

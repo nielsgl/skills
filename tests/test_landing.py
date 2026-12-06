@@ -80,20 +80,21 @@ class LandingTest(unittest.TestCase):
     def invoke(self):
         return land(self.area,self.s,self.c,self.opt)
 
-    def final_disposition(self, reason, input_case):
+    def final_disposition(self, reason, input_case, *, stage="check2", required=False):
         from delivery import review
         from left_open import review_summary
         from test_delivery import FINDING
         finding = dict(FINDING, stop_reason=reason, stop_run="replay → observed failure" if reason!="none" else "",
-                       input_case=input_case, required_outcome=False)
-        self.proof.update(look="check2", next="triage", pending={"check2-1":finding})
-        self.proof["history"][-1]["stage"] = "check2"
+                       input_case=input_case, required_outcome=required, criterion_quote="named check" if required else "")
+        self.proof.update(look=stage, next="triage", pending={"check2-1":finding})
+        self.proof["history"].append(dict(stage=stage, head=self.head, reviewers={}))
         save(self.area/"review.json",self.proof)
         decisions = self.area/"choices"
         save(decisions, {"check2-1":dict(action="remaining", evidence="confirmed on final commit")})
-        review(self.area,self.s,self.c,self.pr,SimpleNamespace(decisions=decisions))
+        result = review(self.area,self.s,self.c,self.pr,SimpleNamespace(decisions=decisions))
         self.opt.left_open, counts = review_summary(self.area,9,None)
         self.assertEqual(counts["listed"]["blocker"],1)
+        return result
 
     def test_final_blocker_without_stop_reason_lands(self):
         self.final_disposition("none","other")
@@ -104,13 +105,71 @@ class LandingTest(unittest.TestCase):
         self.final_disposition("binding_rule","unlisted_free_form")
         self.assertEqual(self.invoke()["outcome"],"merged")
 
-    def test_each_recorded_reason_waits(self):
+    def test_each_recorded_reason_enters_automatic_repair(self):
         from delivery import STOP_REASONS
         for reason in STOP_REASONS[1:]:
             with self.subTest(reason=reason):
-                self.final_disposition(reason,"other")
-                self.assertEqual(self.invoke()["outcome"],"waiting_for_human")
+                self.assertEqual(self.final_disposition(reason,"other")["next"], "auto_repair")
+                with self.assertRaisesRegex(ValueError, "qualifying review"):
+                    self.invoke()
                 self.assertEqual(self.merge_calls,0)
+
+    def exercise_automatic_repair(self, stage, survives):
+        from delivery import review
+        from pack import read
+        from test_delivery import FINDING, OK
+        self.c["review"]["reviewers"] = ["codex", "claude"]
+        record = self.final_disposition("none", "other", stage=stage, required=True)
+        self.assertEqual(record["next"], "auto_repair")
+        key, = record["pending"]
+        finding = record["pending"][key]
+        self.assertTrue(finding["inferred_stop_reason"])
+        self.assertEqual(finding["stop_reason"], "listed_check")
+        with self.assertRaisesRegex(ValueError, "qualifying review"):
+            self.invoke()
+        self.head = self.pr["headRefOid"] = change("repair", "handle listed input")
+        self.tree = git("rev-parse","HEAD^{tree}")
+        self.pr["body"] = "named check"
+        choices = self.area/"choices"
+        save(choices,{key:dict(action="fixed", evidence="replayed input", rule="named check", paths=["repair"])})
+        args = SimpleNamespace(decisions=choices, checks="replay passed")
+        with patch("delivery.gh", return_value={"body":"named check"}), patch("delivery.provider") as provider:
+            provider.side_effect = lambda name,*a: OK if name=="claude" else {"error":"unavailable"}
+            with self.assertRaisesRegex(ValueError,"Required reviewer unavailable"):
+                review(self.area,self.s,self.c,self.pr,args)
+            self.assertEqual(read(self.area/"review.json")["next"], "auto_repair")
+            provider.reset_mock()
+            again = dict(report=dict(verdict="changes_required", findings=[dict(FINDING, basis="unfixed", prior_id=key)]))
+            provider.side_effect = lambda name,*a: again if survives and name=="claude" else OK
+            checked = review(self.area,self.s,self.c,self.pr,args)
+            self.assertEqual(checked["look"], "auto_check")
+            self.assertEqual({call.args[0] for call in provider.call_args_list}, {"codex", "claude"})
+        if survives:
+            save(choices,{key:dict(action="remaining", evidence="input still fails")})
+            checked = review(self.area,self.s,self.c,self.pr,args)
+            self.assertEqual(checked["next"], "done")
+            result = self.invoke()
+            self.assertEqual(result["outcome"], "waiting_for_human")
+            for reply in ("yes", "fix"):
+                self.assertIn("reply: " + reply, result["owner_prompt"])
+            self.assertEqual(self.merge_calls, 0)
+        else:
+            result = self.invoke()
+            self.assertEqual(result["outcome"], "merged")
+            self.assertEqual(result["reviewed_head"], self.head)
+            self.assertEqual(self.merge_calls, 1)
+
+    def test_clean_automatic_repair_after_check2_merges(self):
+        self.exercise_automatic_repair("check2", False)
+
+    def test_unfixed_automatic_repair_after_check2_shows_card(self):
+        self.exercise_automatic_repair("check2", True)
+
+    def test_clean_automatic_repair_after_landing_check_merges(self):
+        self.exercise_automatic_repair("landing_check", False)
+
+    def test_unfixed_automatic_repair_after_landing_check_shows_card(self):
+        self.exercise_automatic_repair("landing_check", True)
 
     def test_local_checks_and_interrupted_merge(self):
         self.interrupt = True
@@ -198,6 +257,9 @@ class LandingTest(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.invoke()
         self.assertEqual(self.merge_calls,0)
+        from pack import read
+        receipt = read(self.area/"failed-required-check.json")
+        self.assertEqual((receipt["head"], receipt["pr"], receipt["checks"]), (self.head,9,["exit 2"]))
 
     def test_moved_base(self):
         self.tips[1] = self.head
@@ -346,7 +408,7 @@ class LandingTest(unittest.TestCase):
         from acceptance import remaining
         from delivery import assess, review
         from test_delivery import FINDING, OK
-        self.proof.update(look="check2", remaining_blockers=True)
+        self.proof.update(look="check2", remaining_blockers=True, auto_repair=self.head)
         self.proof["history"].append(dict(stage="disposition", decisions={"B1":dict(action="remaining", evidence="ran")},
                                           findings={"B1":FINDING}))
         save(self.area/"review.json", self.proof)
@@ -376,6 +438,8 @@ class LandingTest(unittest.TestCase):
                 change("shared","ticket edit")
             self.head = self.pr["headRefOid"] = git("rev-parse","HEAD")
             self.tree = git("rev-parse","HEAD^{tree}")
+            if kind == "edit":
+                save(self.area/"failed-required-check.json", dict(pr=9, head=original, checks=["test"]))
             opt = SimpleNamespace(decisions=None, checks="tests passed",
                                   cause="failed-required-check" if kind=="edit" else "conflict-resolution")
             # The conflict resolution must differ from Git's automatic merge tree.

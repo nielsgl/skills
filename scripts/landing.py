@@ -63,9 +63,10 @@ def permission(s, c, pr, ref, chat=None):
     return not human or bool(chat and c["landing"]["chat_approval"] and chat["head"] == pr["headRefOid"]) or approved(s, c, pr, ref)
 
 
-def observed_checks(s, c, pr, base):
+def observed_checks(s, c, pr, base, failure_path):
     if c["ci"]["workflow"]:
-        return {"ci": ci_status(s, c, pr, base)}
+        return {"ci": ci_status(s, c, pr, base, failure_path)}
+    failure_path.unlink(missing_ok=True)
     commands = c["landing"]["local_checks"] or [
         c["checks"][name] for name in ("fast", "native", "app_smoke") if c["checks"][name].strip()
     ]
@@ -73,7 +74,11 @@ def observed_checks(s, c, pr, base):
     for command in dict.fromkeys(commands):
         need(git("rev-parse", "HEAD") == pr["headRefOid"] and not git("status", "--porcelain"),
              "Local check requires a clean candidate")
-        subprocess.run(["sh", "-ec", command], stdout=sys.stderr, check=True)
+        try:
+            subprocess.run(["sh", "-ec", command], stdout=sys.stderr, check=True)
+        except subprocess.CalledProcessError as exc:
+            save(failure_path, dict(pr=pr["number"], head=pr["headRefOid"], checks=[command], exit_code=exc.returncode))
+            raise
     need(git("rev-parse", "HEAD") == pr["headRefOid"] and not git("status", "--porcelain"),
          "Local checks changed the candidate")
     return {"local": commands}
@@ -239,7 +244,7 @@ def land(area, s, c, opt):
     git("fetch", "--quiet", "origin", f"refs/heads/{s['branch']}")
     need(git("rev-parse", "FETCH_HEAD") == base and git("merge-base", head, base) == base,
          "Base moved; integrate the current default branch, push and qualify the updated candidate")
-    checks = observed_checks(s, c, pr, base)
+    checks = observed_checks(s, c, pr, base, area / "failed-required-check.json")
     proof = dict(repo=s["repo"], issue=s["issue"], pr=opt.pr, head=head, tree=git("rev-parse", head+"^{tree}"),
                  base=base, checks=checks, resolution_comment=c["landing"]["resolution_comment"],
                  reviewed_head=review["reviewed_head"],

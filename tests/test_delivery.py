@@ -181,7 +181,7 @@ class ReviewSequenceTest(unittest.TestCase):
                         action="remaining" if level=="blocker" else "listed"
                         save(opt.decisions,{next(iter(result["pending"])):dict(action=action,evidence="final check")})
                         result=invoke()
-                        self.assertEqual(bool(result.get("remaining_blockers")),level=="blocker")
+                        self.assertEqual(result["next"], "auto_repair" if level=="blocker" else "done")
                         self.assertEqual(result["reviewed_head"],final_head)
                     prompts=[call.args[1] for call in provider.call_args_list]
                     self.assertEqual(prompts[::2],prompts[1::2])
@@ -241,6 +241,11 @@ class LateFixTest(unittest.TestCase):
                 with patch("delivery.gh", return_value={}), patch("delivery.provider", side_effect=responses) as runner:
                     def invoke():
                         return review(area, state, c, pr, args)
+                    if case == "failed_check":
+                        with self.assertRaisesRegex(ValueError, "configured check must have failed"):
+                            invoke()
+                        runner.assert_not_called()
+                        save(area/"failed-required-check.json", dict(pr=8, head=reviewed, checks=["test"]))
                     first = invoke()
                     args.decisions = None
                     self.assertEqual(invoke(), first)
@@ -269,7 +274,7 @@ class LateFixTest(unittest.TestCase):
                         save(decisions,{key:dict(action="remaining", evidence="reproduced")})
                         args.decisions=str(decisions)
                         final=invoke()
-                        self.assertTrue(final["remaining_blockers"])
+                        self.assertEqual(final["next"], "auto_repair")
                         self.assertEqual(final["reviewed_head"], pr["headRefOid"])
 
 class TakeoverTest(unittest.TestCase):
@@ -547,7 +552,7 @@ class FixedReferenceTest(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError,"base run"):
                             review(area,state,c,pr,opt)
                     else:
-                        self.assertEqual(review(area,state,c,pr,opt)["next"],"done")
+                        self.assertEqual(review(area,state,c,pr,opt)["next"], "auto_repair" if stage=="check2" else "done")
 
     def test_check2_default_branch_evidence_and_preexisting_routes(self):
         from pack import config, save
