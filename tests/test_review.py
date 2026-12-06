@@ -42,6 +42,18 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual((unsupported["level"], supported["stop_reason"]), ("blocker", FINDING["stop_reason"]))
         self.assertEqual(report["verdict"], "changes_required")
 
+    def test_confirmed_criterion_is_retained_when_reviewers_report_the_same_failure(self):
+        from delivery import combine_reports
+        from test_delivery import FINDING
+        ordinary = dict(FINDING, stop_reason="none", stop_run="")
+        criterion = dict(ordinary, required_outcome=True, criterion_quote="Save the input")
+        for first, second in ((ordinary, criterion), (criterion, ordinary)):
+            reports = {name: {"report": {"findings": [item]}}
+                       for name, item in (("codex", first), ("claude", second))}
+            merged, = combine_reports("late", reports, {}).values()
+            self.assertTrue(merged["required_outcome"])
+            self.assertEqual(merged["criterion_quote"], criterion["criterion_quote"])
+
     def test_compatibility(self):
         self.assertTrue(legacy_approval("**LGTM**"))
         self.assertFalse(legacy_approval("example: LGTM"))

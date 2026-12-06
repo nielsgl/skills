@@ -417,6 +417,7 @@ def combine_reports(stage, reports, prior):
     combined = {}
     blocker_reviewers = {}
     stop_reports = {}
+    required_findings = {}
     for name, response in reports.items():
         for i, finding in enumerate(response.get("report", {}).get("findings", []), 1):
             key = finding.get("prior_id")
@@ -425,6 +426,8 @@ def combine_reports(stage, reports, prior):
             known[signature(finding)] = key
             if finding["level"] == "blocker":
                 blocker_reviewers.setdefault(key, set()).add(name)
+                if finding["required_outcome"] and finding["stop_reason"] == "none":
+                    required_findings[key] = finding
             if stops_merge(finding):
                 stop_reports.setdefault(key, []).append(dict(reviewer=name, reason=finding["stop_reason"], run=finding["stop_run"]))
             previous = combined.get(key)
@@ -432,6 +435,9 @@ def combine_reports(stage, reports, prior):
                     or (finding["level"] == previous["level"] == "noted" and finding.get("scope_lowered")
                         and finding["original_level"] == "blocker")):
                 combined[key] = finding
+    for key, finding in required_findings.items():
+        if not stop_reports.get(key) and not combined[key]["required_outcome"]:
+            combined[key] = finding
     for key, reviewers in blocker_reviewers.items():
         combined[key] = dict(combined[key], blocker_reviewers=sorted(reviewers))
     for key, evidence in stop_reports.items():
