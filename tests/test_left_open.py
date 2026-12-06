@@ -46,7 +46,7 @@ class TrackerTest(TestCase):
         from test_config import BASIC
         from test_delivery import FINDING, OK, change
         from left_open import compact_rows
-        for outcome in ("clean", "unfixed", "unavailable"):
+        for outcome in ("clean", "unfixed", "traced", "unavailable"):
             with self.subTest(outcome=outcome), fixture() as area:
                 git("switch", "-qc", "ticket")
                 before = change("product", "broken")
@@ -70,8 +70,10 @@ class TrackerTest(TestCase):
                     self.assertIn(fix["evidence"], prompt)
                     if name == "codex" and outcome == "unavailable":
                         return {"error":"offline"}
-                    if name == "claude" and outcome == "unfixed":
-                        return dict(report=dict(verdict="changes_required", findings=[dict(finding, basis="unfixed", prior_id=finding_id)]))
+                    if name == "claude" and outcome in {"unfixed", "traced"}:
+                        method = "traced" if outcome == "traced" else "ran"
+                        return dict(report=dict(verdict="changes_required", findings=[
+                            dict(finding, method=method, basis="unfixed", prior_id=finding_id)]))
                     return OK
                 with patch("delivery.provider",side_effect=report), patch("delivery.gh",return_value={"body":""}):
                     if outcome == "unavailable":

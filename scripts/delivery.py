@@ -600,6 +600,8 @@ def review(area, s, c, pr, opt):
         futures = {name:pool.submit(provider, name, prompt, c["review"]["timeout"], c["review"][name], cancelled,
                                      f"{s['repo']} #{s['issue']} · {stage} · {name}") for name in names}
         reports = {name: future.result() for name, future in futures.items()}
+    disputed_fixes = {f.get("prior_id") for response in reports.values()
+                      for f in response.get("report", {}).get("findings", []) if f["basis"] == "unfixed"}
     for name, response in reports.items():
         if stage != "broad" and "report" in response:
             scope_report(response["report"], prior, regression_reference, head, fixed_inputs, merged_default, earlier_default)
@@ -635,7 +637,7 @@ def review(area, s, c, pr, opt):
         entry.update(cause=cause, checks=opt.checks)
     history.append(entry)
     if resolved:
-        verified = {key: claims[key] for key in resolved if key not in pending}
+        verified = {key: claims[key] for key in resolved if key not in pending and key not in disputed_fixes}
         if verified:
             history.append(dict(stage="disposition", head=head, findings={key: resolved[key] for key in verified}, decisions=verified))
     result.update(pending={}, reviewed_head=head, look=stage, next="triage")
