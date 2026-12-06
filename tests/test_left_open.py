@@ -39,6 +39,52 @@ class TrackerTest(TestCase):
             self.assertIn("#4",result[0])
             self.assertIn("Current type meets the design",result[1])
 
+    def test_later_review_supersedes_a_listed_finding_by_id(self):
+        from types import SimpleNamespace
+        from pack import config, git
+        from delivery import review
+        from test_config import BASIC
+        from test_delivery import FINDING, OK, change
+        from left_open import compact_rows
+        for outcome in ("clean", "unfixed", "unavailable"):
+            with self.subTest(outcome=outcome), fixture() as area:
+                git("switch", "-qc", "ticket")
+                before = change("product", "broken")
+                finding_id = "late-codex-1"
+                finding = dict(FINDING, stop_reason="none")
+                history = [dict(stage="broad", head=before, reviewers={}),
+                           dict(stage="disposition", findings={finding_id:finding},
+                                decisions={finding_id:dict(action="listed", evidence="previously confirmed")})]
+                save(area/"review.json", dict(pr=17, head=before, look="late", next="done", history=history))
+                head = change("product", "corrected")
+                save(area/"failed-required-check.json", dict(pr=17, head=before, checks=["test"]))
+                fix = dict(action="fixed", evidence="replayed input on the repaired commit", rule="preserve input", paths=["product"])
+                save(area/"resolved", {finding_id:fix})
+                opt = SimpleNamespace(decisions=None, resolved=area/"resolved", checks="passed", cause="failed-required-check")
+                c = config(BASIC)
+                c["review"]["reviewers"] = ["claude", "codex"]
+                state = dict(repo="a/b", issue=4, branch="trunk", revision="pack", policy=before)
+                pr = dict(number=17, headRefOid=head, body="")
+                def report(name, prompt, *args):
+                    self.assertIn(finding_id, prompt)
+                    self.assertIn(fix["evidence"], prompt)
+                    if name == "codex" and outcome == "unavailable":
+                        return {"error":"offline"}
+                    if name == "claude" and outcome == "unfixed":
+                        return dict(report=dict(verdict="changes_required", findings=[dict(finding, basis="unfixed", prior_id=finding_id)]))
+                    return OK
+                with patch("delivery.provider",side_effect=report), patch("delivery.gh",return_value={"body":""}):
+                    if outcome == "unavailable":
+                        with self.assertRaisesRegex(ValueError, "reviewer unavailable"):
+                            review(area,state,c,pr,opt)
+                    else:
+                        checked = review(area,state,c,pr,opt)
+                        self.assertEqual(finding_id in checked["pending"], outcome == "unfixed")
+                lines, counts = review_summary(area,17,None)
+                self.assertEqual(counts["fixed"]["blocker"], int(outcome == "clean"))
+                self.assertEqual(counts["listed"]["blocker"], int(outcome != "clean"))
+                self.assertEqual(bool(list(compact_rows("a/b",4,17,{"id":8},lines))), outcome != "clean")
+
     def test_rollup_is_short_prioritized_and_links_to_resolution(self):
         from left_open import compact_rows, write_rollup
         lines = ["[noted] (reviewer: blocker) " + "extra words " * 120,

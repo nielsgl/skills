@@ -77,7 +77,8 @@ def review_summary(area, pr, filename):
             if d["action"] == "await_evidence":
                 continue
             if d["action"] == "fixed":
-                counts["fixed"][level] += 1
+                if level in counts["fixed"]:
+                    counts["fixed"][level] += 1
                 continue
             if d["action"] == "preexisting" and finding["original_level"] == "blocker":
                 for reviewer in finding["blocker_reviewers"]:

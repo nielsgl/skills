@@ -289,7 +289,7 @@ def matching_replay(replay, sha, original, original_sha):
     return masked_run(command + " " + result, sha) == masked_run(original, original_sha)
 
 
-def assess(ids, filename, state=None, review_entry=None):
+def assess(ids, filename, state=None, review_entry=None, *, incidental=False):
     decisions = read(Path(filename)) if filename else {}
     need(type(decisions) is dict and set(decisions) == set(ids), "Supply one disposition per material finding")
     for key, record in decisions.items():
@@ -317,7 +317,7 @@ def assess(ids, filename, state=None, review_entry=None):
             need(level == "blocker" and ids[key].get("required_outcome") and ids[key].get("criterion_quote"),
                  "Operator evidence must address a quoted ticket requirement")
         if record["action"] == "fixed":
-            need(level != "noted", "Noted findings must be listed")
+            need(incidental or level != "noted", "Noted findings must be listed")
             need(isinstance(record.get("rule"), str) and record["rule"].strip()
                  and isinstance(record.get("paths"), list) and record["paths"]
                  and all(isinstance(p, str) and p.strip() for p in record["paths"]),
@@ -444,6 +444,9 @@ def review(area, s, c, pr, opt):
     need(not old or old["pr"] == pr["number"], "Existing review belongs to another PR")
     changed = bool(old and head != old["head"])
     authorized = old.get("next") in {"auto_repair", "owner_repair"}
+    resolved_file = getattr(opt, "resolved", None)
+    if resolved_file:
+        need(changed, "Record resolved findings with the changed candidate submitted for review")
     if authorized and not changed and (opt.decisions is None or old["next"] == "auto_repair"):
         return old
     if authorized:
@@ -507,7 +510,7 @@ def review(area, s, c, pr, opt):
         base = old["head"]
         diff = repair_diff(base, head, upstream)
         if not diff and integration_only(base, head, upstream):
-            need(not fixed, "An upstream-only integration is not a ticket fix")
+            need(not fixed and not resolved_file, "An upstream-only integration is not a ticket fix")
             result["carry_base"] = upstream
             history.append(dict(stage="carry_forward", base=base, head=head))
             return qualify(path, result)
@@ -547,6 +550,24 @@ def review(area, s, c, pr, opt):
                     if decision["action"] == "fixed":
                         fixed_inputs[key] = entry["findings"][key]
         prior.update(fixed_inputs)
+    resolved = {}
+    if resolved_file:
+        listed = {}
+        for entry in history:
+            if entry["stage"] == "disposition":
+                for key, decision in entry["decisions"].items():
+                    if decision["action"] == "listed":
+                        listed[key] = entry["findings"][key]
+                    else:
+                        listed.pop(key, None)
+        claims = read(Path(resolved_file))
+        need(isinstance(claims, dict) and claims and claims.keys() <= listed.keys(),
+             "Use the original IDs of currently listed findings")
+        resolved = {key: listed[key] for key in claims}
+        assess(resolved, resolved_file, incidental=True)
+        need(all(d["action"] == "fixed" for d in claims.values()), "Record only demonstrated fixes via --resolved")
+        fixed_inputs.update(resolved)
+        prior.update(resolved)
     earlier_default = git("merge-base", regression_reference, upstream)
     default_advanced = merged_default != earlier_default
     default_rule = "D is eligible only for a result gained since E." if default_advanced else "D equals E; use T alone."
@@ -563,6 +584,8 @@ def review(area, s, c, pr, opt):
     prompt = (f"{standard}\n{scope}\nStage {stage}. Diff base {base}. Ticket regression reference (T) {regression_reference}. Head {head}. Merged default branch {merged_default} (D). Earlier default branch {earlier_default} (E). Current default-branch tip {upstream}. {default_rule} Issue: {json.dumps(context)}\n"
               f"Earlier fixed inputs: {json.dumps({k: f['trigger'] for k, f in fixed_inputs.items()})}\nPrior findings: {json.dumps(pending)}\nDispositions: {json.dumps(decisions)}\n"
               f"Diff:\n{diff}\nAuthor's claims — verify, don't trust:\n{pr['body']}\n")
+    if resolved:
+        prompt += f"Verify these previously listed inputs on the changed candidate. Report any that still fail by their original ID. Findings: {json.dumps(resolved)}. Fix evidence: {json.dumps(claims)}\n"
     required = c["review"]["required"]
     names = c["review"]["reviewers"]
     with review_signals() as cancelled, ThreadPoolExecutor(max_workers=len(names)) as pool:
@@ -592,7 +615,7 @@ def review(area, s, c, pr, opt):
                     response.pop(field, None)
     save(area / f"{stage}-{head}-reports.json", reports)
     unavailable = area / "review-unavailable.json"
-    if "report" not in reports[required] or (stage in {"auto_check", "owner_check"} and any("report" not in r for r in reports.values())):
+    if "report" not in reports[required] or ((resolved or stage in {"auto_check", "owner_check"}) and any("report" not in r for r in reports.values())):
         from left_open import missing_reports
         failures = missing_reports(stage, reports)
         save(unavailable, dict(pr=pr["number"], failures=failures))
@@ -603,6 +626,10 @@ def review(area, s, c, pr, opt):
     if stage == "landing_check":
         entry.update(cause=cause, checks=opt.checks)
     history.append(entry)
+    if resolved:
+        verified = {key: claims[key] for key in resolved if key not in pending}
+        if verified:
+            history.append(dict(stage="disposition", head=head, findings={key: resolved[key] for key in verified}, decisions=verified))
     result.update(pending={}, reviewed_head=head, look=stage, next="triage")
     for field in ("checked_head", "carry_base", "change_size"):
         result.pop(field, None)
@@ -666,6 +693,7 @@ def dispatch(entry, args):
     parser.add_argument("--not-fixed", help="JSON file of remaining suggestions and reasons")
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--decisions")
+    parser.add_argument("--resolved", help="fixed dispositions for previously listed IDs addressed by this reviewed change")
     parser.add_argument("--cause", choices=("conflict-resolution", "failed-required-check"))
     parser.add_argument("--checks", default="", help="affected checks run on this repair head")
     opt = parser.parse_args(args)
