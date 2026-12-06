@@ -22,6 +22,25 @@ class CiTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         ci_status(*args)
 
+    def test_only_a_failed_required_job_leaves_repair_evidence(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from pack import read
+        run = dict(event="pull_request", head_sha="h", pull_requests=[dict(number=3, base=dict(ref="trunk",sha="b"),head=dict(sha="h"))],
+                   run_number=9, run_attempt=2, status="completed", conclusion="failure", html_url="run", id=2)
+        args = (dict(repo="a/b",branch="trunk"), dict(ci=dict(workflow="ci.yml",required_checks=["test"])),
+                dict(number=3,headRefOid="h"), "b")
+        with TemporaryDirectory() as temp:
+            path = Path(temp)/"failure"
+            for name, conclusion in (("test","failure"), ("optional","failure"), ("test","cancelled")):
+                job = dict(name=name,status="completed",conclusion=conclusion)
+                with patch("finish.gh", side_effect=[dict(workflow_runs=[run]),[dict(jobs=[job])]]), self.assertRaises(ValueError):
+                    ci_status(*args, path)
+                if name=="test" and conclusion=="failure":
+                    self.assertEqual(read(path),dict(pr=3,head="h",checks=["test"],run="run"))
+                else:
+                    self.assertFalse(path.exists())
+
 class NoCiTest(unittest.TestCase):
     def test_handoff_without_ci(self):
         from tempfile import TemporaryDirectory
