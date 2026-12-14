@@ -131,7 +131,8 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
                 raise InterruptedError("Review interrupted")
             env = dict(os.environ, PACK_REVIEW_PROCESS=token)
             if args[0] == "claude":
-                env["CLAUDE_CODE_TMPDIR"] = str(scratch)
+                env.update(CLAUDE_CODE_TMPDIR=str(scratch), BASH_DEFAULT_TIMEOUT_MS="120000",
+                           BASH_MAX_TIMEOUT_MS="180000", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1")
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
                                        env=env)
             deadline = time.monotonic() + timeout

@@ -138,7 +138,8 @@ def provider(name, prompt, timeout, settings, cancelled=None, session_name="Clau
         scratch.mkdir()
         prompt += (f"\nUse {scratch} for temporary files, build output or a disposable copy of the "
                    "candidate. Network access is limited to this machine. Install dependencies from the local cache in offline mode. "
-                   "Stop a command that still runs after a few minutes and record the unfinished check in verification_limits. "
+                   "Every command must finish within 3 minutes. If a command hits a sandbox limit or reaches 3 minutes, "
+                   "stop it, don't retry it unchanged, and record the unfinished check in verification_limits. "
                    "Stop any server you start before submitting your report. Your report ends the review. Bind test servers only to 127.0.0.1. Record any verification limits.")
         cleanup_limits = []
         metadata = {"cleanup_limits": cleanup_limits}

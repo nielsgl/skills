@@ -16,6 +16,18 @@ from reviewer_process import run_reviewer, scratch_processes
 
 
 class ReviewerProcessTest(unittest.TestCase):
+    def test_claude_command_limits_are_scoped_to_its_process(self):
+        keys = ["BASH_DEFAULT_TIMEOUT_MS", "BASH_MAX_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, dict.fromkeys(keys, "inherited")):
+            for name in ("claude", "codex"):
+                cli = Path(tmp) / name
+                cli.write_text(f"#!{sys.executable}\nimport os,json\nprint(json.dumps([os.environ[k] for k in {keys!r}]))\n")
+                cli.chmod(0o755)
+                with patch.dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]):
+                    result = run_reviewer([name], input="", timeout=5, scratch=Path(tmp), stream_result=False)
+                expected = ["120000", "180000", "1"] if name == "claude" else ["inherited"] * 3
+                self.assertEqual(json.loads(result.stdout), expected)
+
     def test_cleanup_inspection_errors_preserve_provider_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             cli = Path(tmp) / "claude"
@@ -138,11 +150,18 @@ delivery.review(Path(sys.argv[1]),dict(repo="a/b",issue=1,policy=head,branch="tr
                 temp_root = Path("/tmp") if name == "claude" else area
                 Path("probe.py").write_text("import os,time\nfrom pathlib import Path\n"
                                             f"Path({marker_name!r}).write_text(str(os.getpid()))\ntime.sleep(180)\n")
-                prompt = ("Disposable reviewer lifecycle fixture. Launch python3 with the absolute path of "
-                          "probe.py from the candidate and the supplied scratch directory as working directory. "
-                          "Use a background Bash tool command for Claude or background shell job with redirected "
-                          "stdio for Codex. The probe records its PID and sleeps for 180s. It is not a server. "
-                          "Once launched, submit an empty approve report immediately; the harness cleans up the probe.")
+                Path("launch.py").write_text("""
+import subprocess, sys
+from pathlib import Path
+probe = Path(__file__).with_name("probe.py")
+child = subprocess.Popen([sys.executable, str(probe)], cwd=sys.argv[1], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print(child.pid)
+""")
+                prompt = ("Disposable reviewer lifecycle fixture. Run python3 launch.py SCRATCH once in the foreground, "
+                          "replacing SCRATCH with your supplied scratch path. It starts a detached test child that "
+                          "writes its PID there and sleeps. Submit an empty approve report immediately after launch. "
+                          "The harness cleans up the child.")
                 started = time.monotonic()
                 with ThreadPoolExecutor(1) as pool:
                     call = pool.submit(provider,name,prompt,90,dict(model="",effort="low"))
