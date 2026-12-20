@@ -109,7 +109,7 @@ def stop_reviewer(process, scratch, marker, existing_orphans, limits):
         process.wait(timeout=5)
 
 
-def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits=None, cancelled=None):
+def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits=None, cancelled=None, cwd=None, env=None):
     if cleanup_limits is None:
         cleanup_limits = []
     with tempfile.TemporaryFile() as prompt, tempfile.TemporaryFile() as errors, tempfile.TemporaryDirectory() as logs:
@@ -125,12 +125,12 @@ def run_reviewer(args, *, input, timeout, scratch, stream_result, cleanup_limits
                 existing_orphans = {int(pid) for pid, parent in (row.split() for row in parents.splitlines()) if parent == "1"}
             if cancelled and cancelled():
                 raise InterruptedError("Review interrupted")
-            env = dict(os.environ, PACK_REVIEW_PROCESS=token)
+            env = dict(os.environ if env is None else env, PACK_REVIEW_PROCESS=token)
             if args[0] == "claude":
                 env.update(CLAUDE_CODE_TMPDIR=str(scratch), BASH_DEFAULT_TIMEOUT_MS="120000",
                            BASH_MAX_TIMEOUT_MS="180000", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1")
             process = subprocess.Popen(args, stdin=prompt, stdout=writer, stderr=errors, start_new_session=True,
-                                       env=env)
+                                       env=env, cwd=cwd)
             deadline = time.monotonic() + timeout
             processed_bytes = 0
             pending = b""

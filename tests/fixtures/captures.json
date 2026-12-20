@@ -1,0 +1,3 @@
+{"root":"dist","entry":"index.html","data":"invented-only","viewports":[[1100,740],[390,844]],"themes":["light","dark"],"states":{
+"normal":{"clock":"2031-04-12T10:00:00Z","pairing":"paired","responses":{},"storage":{"studio":"Fern House"},"ready":["[data-paired=yes]","[data-ready=normal]"]},
+"awkward":{"clock":"2031-04-12T10:00:00Z","pairing":"paired","responses":{},"storage":{"studio":"Fern House","busy":"yes"},"ready":["[data-paired=yes]","[data-ready=awkward]"]}}}
