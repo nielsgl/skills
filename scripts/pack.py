@@ -63,7 +63,7 @@ DEFAULTS = {
     "repo": "", "default_branch": "", "branch_prefix": "agent/issue-", "finish": "pr",
     "owners": [], "project": {"rules": ""},
     "labels": {"ready": "ready-for-agent", "human": "human-review", "operator": "needs-operator"},
-    "visual": {"adapter": "", "mechanical": "", "ui_paths": [], "frontend_design": False},
+    "visual": {"adapter": "", "mechanical": "", "ui_paths": [], "frontend_design": False, "pr_artifacts": False},
     "checks": {"setup": [], "focused": "", "fast": "", "native": "", "native_paths": [], "app_smoke": ""},
     "review": {"reviewers": [], "required": "", "timeout": 1200, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},

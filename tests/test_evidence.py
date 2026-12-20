@@ -1,0 +1,75 @@
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_captures import adapter
+from pack import save, read
+from evidence import prepare, publish
+
+
+HEAD = 'a'*40
+PR = dict(headRefOid=HEAD,number=7,baseRefOid='b'*40)
+
+
+class EvidenceTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.area = Path(tmp.name).resolve()
+        self.visual = dict(adapter=adapter(),workspace=str(self.area),large=True)
+        self.state = dict(visual=self.visual,repo='test/demo')
+        for name in ['baseline','first','checked','reference-A','reference-B','reference-C']:
+            folder = self.area/(name+'-test')
+            folder.mkdir()
+            images = [folder/f'view-{i+1}.png' for i in range(8)]
+            for image in images:
+                image.write_bytes(b'\x89PNG\r\n\x1a\n'+str(image.name).encode())
+            save(self.area/(name+'.json'),dict(images=list(map(str,images)),stage=name.split('-')[0],head=HEAD,
+                 digests=[sha256(i.read_bytes()).hexdigest() for i in images],issues=[]))
+        save(self.area/'selection.json',dict(winner='B',completed=3))
+        save(self.area/'picture-review.json',dict(strength='private note'))
+        git = patch('evidence.git',side_effect=lambda *a: HEAD if a[0]=='rev-parse' else '')
+        git.start()
+        self.addCleanup(git.stop)
+
+    def test_artifact_is_complete_commit_bound_and_idempotent(self):
+        result = prepare(self.state)
+        body = Path(result['path']).read_text()
+        self.assertIn('Option B · Chosen',body)
+        self.assertEqual(body.count('data:image/png;base64,'),30)
+        for word in ('private note','Fern House',str(self.area),'<script'):
+            self.assertNotIn(word,body)
+        current = dict(state='open',head=dict(sha=HEAD),base=dict(sha=PR['baseRefOid']))
+        with patch('evidence.subprocess.run') as call:
+            call.return_value = subprocess.CompletedProcess([],0,json.dumps(current))
+            self.assertTrue(publish(self.state,PR)['published'])
+            self.assertTrue(publish(self.state,PR)['published'])
+            self.assertEqual(call.call_count,2)
+            self.assertIn('repos/test/demo/pulls/7/artifacts/screen-comparison',call.call_args.args[0])
+            self.assertEqual(json.loads(call.call_args.kwargs['input']),dict(body=body,type='embedded_html',commit_oid=HEAD))
+
+    def test_ordinary_without_baseline_and_no_stale_or_changed_images(self):
+        self.visual['large'] = False
+        (self.area/'baseline.json').unlink()
+        body = Path(prepare(self.state)['path']).read_text()
+        self.assertEqual(body.count('data:image/png;base64,'),16)
+        with patch('evidence.subprocess.run') as call:
+            self.assertFalse(publish(self.state,dict(PR,headRefOid='c'*40))['published'])
+            (self.area/'first-test/view-1.png').write_bytes(b'changed')
+            self.assertFalse(publish(self.state,PR)['published'])
+            call.assert_not_called()
+
+    def test_outage_and_moved_remote_never_claim_success(self):
+        prepare(self.state)
+        with patch('evidence.subprocess.run') as call:
+            call.side_effect = [OSError(),subprocess.CompletedProcess([],0,'{"state":"closed"}')]
+            for _ in range(2):
+                self.assertFalse(publish(self.state,PR)['published'])
+            self.assertEqual(call.call_count,2)
+        self.visual['adapter']['data'] = 'personal'
+        with self.assertRaisesRegex(ValueError,'invented'):
+            prepare(self.state)

@@ -1,5 +1,6 @@
 """Resolve a project's visual role and adapter before reserving any work."""
 from fnmatch import fnmatchcase
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -97,7 +98,8 @@ def render(state, stage, option=None):
     matrix = views(adapter)
     folder = Path(tempfile.mkdtemp(dir=area, prefix=stage+'-'))
     images, issues = capture(root, matrix, folder)
-    record = dict(head=git('rev-parse','HEAD'), stage=stage, images=[str(p) for p in images], issues=issues)
+    record = dict(head=git('rev-parse','HEAD'), stage=stage, images=[str(p) for p in images],
+                  digests=[sha256(p.read_bytes()).hexdigest() for p in images], issues=issues)
     save(folder/'capture.json',record)
     return images, record
 
@@ -125,16 +127,14 @@ def compare(state, config):
     if (area/'selection.json').exists():
         return read(area/'selection.json')
     adapter = visual['adapter']
-    matrix = views(adapter)
-    normal = [i for i,v in enumerate(matrix) if v['state'] is adapter['states']['normal']
-              and v['theme'] == adapter['themes'][0]]
-    ordered = sorted(normal, key=lambda i: matrix[i]['viewport'][0])
+    from evidence import normal_views
+    indices = normal_views(adapter)
     pairs = {}
     for option in OPTIONS:
         path = area/f'reference-{option}.json'
         need(path.exists() and read(path)['round'] >= 3, f'Render and inspect option {option} at least three times')
         images = read(path)['images']
-        pairs[option] = [Path(images[i]) for i in (ordered[-1], ordered[0])]
+        pairs[option] = [Path(images[i]) for i in indices]
     return rank(area, visual['builder'], config['review'], pairs)
 
 
@@ -197,7 +197,7 @@ def command(args):
     from pack import locked, read, storage, ticket
     parser = argparse.ArgumentParser(prog='visual')
     parser.add_argument('issue',type=int)
-    parser.add_argument('stage',choices=['reference','compare','picture','respond','check'])
+    parser.add_argument('stage',choices=['baseline','reference','compare','picture','respond','check','evidence'])
     parser.add_argument('answers',nargs='?',type=Path)
     parser.add_argument('--option',choices=list('ABC'))
     opt = parser.parse_args(args)
@@ -207,6 +207,19 @@ def command(args):
         _, state, config = ticket(opt.issue)
         need('visual' in state and not state.get('released'), 'Expected an active marked ticket')
         need(Path.cwd().resolve() == Path(state['worktree']).resolve(), 'Use the dedicated ticket worktree')
+        if opt.stage == 'baseline':
+            from pack import save
+            path = Path(state['visual']['workspace'])/'baseline.json'
+            if path.exists():
+                return read(path)
+            need(git('rev-parse','HEAD') == state['policy'] and not git('status','--porcelain'),
+                 'Take the baseline before editing the ticket checkout')
+            record = render(state,'baseline')[1]
+            save(path,record)
+            return record
+        if opt.stage == 'evidence':
+            from evidence import prepare
+            return prepare(state)
         if opt.stage == 'respond':
             return respond(Path(state['visual']['workspace']),read(opt.answers))
         if opt.stage == 'reference':
@@ -215,4 +228,7 @@ def command(args):
             return compare(state,config)
         if opt.stage == 'picture':
             return picture(state,config)
-        return check(state)
+        from pack import save
+        record = check(state)
+        save(Path(state['visual']['workspace'])/'checked.json',record)
+        return record

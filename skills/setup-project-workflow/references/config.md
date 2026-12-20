@@ -70,7 +70,10 @@ adapter = ".agents/captures.json"
 mechanical = "viewport"
 ui_paths = ["web/*", "styles/*"]
 frontend_design = false
+pr_artifacts = true
 ```
+
+Set `pr_artifacts` to true only where publishing inspected invented pictures to the ticket PR is authorized. It defaults to false. Enable GitHub pull request artifacts and provide PR write access to the existing GitHub CLI.
 
 Use a dedicated static build and **invented data only** throughout fixtures, captures and anything attached to a PR. Never load a personal profile, secrets or real account data. See [the adapter example](../../../tests/fixtures/captures.json). Declare the build directory, HTML entry, two widths, both themes, and normal and awkward states. Each fresh context receives the declared storage, UTC clock and `window.captureFixture` including pairing state. Stub GET responses by local path. Set visible `ready` selectors that prove pairing and expected data actually rendered. Review the pictures for accidental personal content. Declaring the data origin cannot prove every pixel is safe.
 

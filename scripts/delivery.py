@@ -755,6 +755,9 @@ def dispatch(entry, args):
                 from visual import check, picture
                 picture(state, c)
                 check(state)
+                if c["visual"]["pr_artifacts"]:
+                    from evidence import publish as publish_evidence
+                    publish_evidence(state, pr)
             return review(area, state, c, pr, opt)
         from left_open import review_summary, publish
         from visual import unmarked_note
@@ -762,6 +765,11 @@ def dispatch(entry, args):
         if state.get("visual"):
             from visual import open_notes
             notes.extend(open_notes(state))
+            if c["visual"]["pr_artifacts"]:
+                receipt = Path(state["visual"]["workspace"]) / "publication.json"
+                sent = read(receipt) if receipt.exists() else {}
+                if not (sent.get("published") and sent["head"] == git("rev-parse","HEAD") and sent["number"] == opt.pr):
+                    notes.append("[noted] Screen comparison missing on this PR head. Check local evidence and artifact access.")
         opt.left_open, counts = review_summary(area, opt.pr, opt.not_fixed, notes)
         if entry == "land" or c["finish"] == "land" and not opt.partial:
             from landing import land
