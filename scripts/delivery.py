@@ -743,7 +743,9 @@ def dispatch(entry, args):
         if entry == "review":
             return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
         from left_open import review_summary, publish
-        opt.left_open, counts = review_summary(area, opt.pr, opt.not_fixed)
+        from visual import unmarked_note
+        notes = unmarked_note(state, c, "HEAD")
+        opt.left_open, counts = review_summary(area, opt.pr, opt.not_fixed, notes)
         if entry == "land" or c["finish"] == "land" and not opt.partial:
             from landing import land
             need(c["finish"] == "land" and not opt.partial, "Landing requires finish=land and a complete ticket")

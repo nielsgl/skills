@@ -41,12 +41,12 @@ def missing_reports(stage, reports):
             for name, response in reports.items() if "report" not in response]
 
 
-def review_summary(area, pr, filename):
+def review_summary(area, pr, filename, notes=()):
     cache = area / f"not-fixed-{pr}.json"
     source = Path(filename) if filename else cache
     suggestions = read(source) if filename or source.exists() else []
     need(isinstance(suggestions, list), "--not-fixed expects a JSON array")
-    result = []
+    result = list(notes)
     counts = dict(reviewer_failures=[], scope_lowered_blockers={}, fixed={"blocker":0,"minor":0}, listed={"blocker":0,"minor":0,"noted":0})
     for item in suggestions:
         need(isinstance(item, dict), "Each suggestion needs a reason")

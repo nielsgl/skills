@@ -52,3 +52,27 @@ After a verified merge, cleanup removes a pack-created checkout at the merged ca
 For human-review issues, configure owners as authenticated account logins. A current approving review from an owner qualifies its exact head. To support chat, the operator can install an executable at `~/.config/ticket-workflow/verify-chat-approval`. It receives repository, numeric PR, full SHA and opaque message reference as four arguments. The verifier must read trusted host records, match the owner's identity, and verify that the original reply explicitly approved the displayed PR and revision. On success it prints JSON with approved=true, login, repo, integer pr, head and ref. Pass the reference via `--approval-ref`. Without a trusted verifier use the GitHub route. Pasted replies and agent assertions do not establish ownership.
 
 Enable `landing.chat_approval` when the project authorizes owner approval in the worker chat. Keep it false if published project rules require a GitHub review. With the personal chat-owner binding documented in README.md, the pack verifies the exact reply to its PR and head prompt. The external verifier above remains available for existing installations.
+
+## Optional visual tickets
+
+Declare the meaning and spelling once in the project's `docs/agents/triage-labels.md` table.
+
+| Skill role | GitHub label | Meaning |
+| --- | --- | --- |
+| `visual` | `visual` | Changes what people see. Use the single-reference design workflow. |
+
+The second column may use a different label. Declare the following in the project configuration together with that role.
+
+```toml
+[visual]
+adapter = ".agents/captures.json"
+mechanical = "viewport"
+ui_paths = ["web/*", "styles/*"]
+frontend_design = false
+```
+
+Use a dedicated static build and **invented data only** throughout fixtures, captures and anything attached to a PR. Never load a personal profile, secrets or real account data. See [the adapter example](../../../tests/fixtures/captures.json). Declare the build directory, HTML entry, two widths, both themes, and normal and awkward states. Each fresh context receives the declared storage, UTC clock and `window.captureFixture` including pairing state. Stub GET responses by local path. Set visible `ready` selectors that prove pairing and expected data actually rendered. Review the pictures for accidental personal content. Declaring the data origin cannot prove every pixel is safe.
+
+The adapter is JSON, never a project command or URL. Node and Chrome or Chromium are optional host prerequisites for this mode. The pack serves build files inside a private browser pipe, denies unrecognised requests and tests the built-in viewport checker against clean and broken pages during preflight. Unknown adapter fields, missing fixture declarations and missing or invalid checks fail before a ticket is claimed. Report any existing project check that could fall back to a live target on unknown flags. Never use it to capture.
+
+UI paths are repository-relative shell globs. Matching an unmarked ticket adds a note at closeout and cannot start design work. Enable frontend_design only when the project chooses the optional frontend-design skill.

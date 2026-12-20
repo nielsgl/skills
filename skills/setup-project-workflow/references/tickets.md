@@ -13,3 +13,5 @@ Give each ticket one independently finishable behavior. Describe who benefits an
 - Trace each ticket forward. When it replaces shared behavior, creates a shared record or sets up a deployment, state what must keep working and what later tickets need from it.
 
 Name the likely areas affected when breaking down a PRD. Order tickets with shared behavior or prerequisites. Shared filenames alone need no ordering. Mark a scarce prerequisite that prevents implementation as needs-operator. Record any combined-system evidence that still needs collecting at PRD closeout.
+
+Use the adopting project's triage-label table when writing tickets. Apply its `visual` role to changes in what people see, including changes driven by data or wording. Keep readiness and human-acceptance labels independent. The worker must not classify the work from its diff.

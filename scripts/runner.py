@@ -223,6 +223,8 @@ def main(args):
     if opt.host == "codex" and opt.command in {"preflight", "next"}:
         require_coordinator()
     if opt.command == "preflight":
+        from visual import preflight
+        preflight(config(git("show", f"HEAD:{CONFIG}")), "HEAD")
         return {"host": opt.host, "ready": True}
     area = storage() / "prd" / str(opt.parent)
     path = area/"run.json"

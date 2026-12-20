@@ -63,6 +63,7 @@ DEFAULTS = {
     "repo": "", "default_branch": "", "branch_prefix": "agent/issue-", "finish": "pr",
     "owners": [], "project": {"rules": ""},
     "labels": {"ready": "ready-for-agent", "human": "human-review", "operator": "needs-operator"},
+    "visual": {"adapter": "", "mechanical": "", "ui_paths": [], "frontend_design": False},
     "checks": {"setup": [], "focused": "", "fast": "", "native": "", "native_paths": [], "app_smoke": ""},
     "review": {"reviewers": [], "required": "", "timeout": 1200, "extra_rules": "",
                "claude": {"model": "", "effort": ""}, "codex": {"model": "", "effort": ""}},
@@ -272,7 +273,7 @@ def ticket_worktree(issue, branch, base, fresh, prefix, undo=None):
     return str(path), True
 
 
-def begin(issue, worker, fresh=False, takeover=False, expected=None):
+def begin(issue, worker, fresh=False, takeover=False, expected=None, host=None):
     need(not (fresh and takeover), "Choose either --fresh or --takeover")
     need(expected is None or takeover, "--from-worker requires --takeover")
     need(worker, "Supply --worker with a stable identifier for this ticket session")
@@ -309,6 +310,8 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
              "Project config disagrees with the GitHub repository or base")
         issue_data = gh("api", f"repos/{name}/issues/{issue}")
         require_ready(issue_data, c)
+        from visual import classification, preflight
+        visual = classification(preflight(c, base), issue_data, host)
         login = claim_login(issue_data)
         attempt = Path(tempfile.mkdtemp(dir=area, prefix="attempt-")) if previous else area
         rev = git("-C", str(ROOT), "rev-parse", "HEAD")
@@ -319,7 +322,7 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None):
         for rules in (c["project"]["rules"], c["review"]["extra_rules"]):
             if rules:
                 git("show", f"{base}:{rules}")
-        state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev)
+        state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev, **visual)
         check_pack(state)
         ticket_branch = f"{c['branch_prefix']}{issue}" + (f"-{attempt.name}" if previous else "")
         undo = contextlib.ExitStack()
@@ -380,6 +383,7 @@ def main():
         mode = start.add_mutually_exclusive_group()
         mode.add_argument("--fresh", action="store_true")
         mode.add_argument("--takeover", action="store_true", help="transfer an existing active attempt")
+        start.add_argument("--host", choices=("codex", "claude"))
         start.add_argument("--from-worker", help="only transfer if the observed worker still owns the claim")
         for command in (start, cmd.add_parser("release")):
             command.add_argument("issue", type=int)
@@ -391,9 +395,12 @@ def main():
         elif opt.cmd == "planning-rules":
             result = planning_rules()
         elif opt.cmd == "validate":
-            result = config(Path(opt.file).read_text())
+            from visual import preflight
+            source = Path(opt.file).resolve()
+            result = config(source.read_text())
+            preflight(result, root=source.parent.parent if source.parent.name == ".agents" else source.parent)
         elif opt.cmd == "begin":
-            result = begin(opt.issue, opt.worker, opt.fresh, opt.takeover, opt.from_worker)
+            result = begin(opt.issue, opt.worker, opt.fresh, opt.takeover, opt.from_worker, opt.host)
         else:
             area = storage() / str(opt.issue)
             with locked(area / "lock"):
