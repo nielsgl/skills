@@ -11,13 +11,19 @@ from pack import git, need, read, save
 from pictures import OPTIONS
 
 
-def pixels(area, record, index):
+def pixels(area, record, index, *, full=False):
     image = Path(record['images'][index])
+    digest = record['digests'][index]
+    prefix = 'view'
+    if full:
+        page = record['documents'][str(index)]
+        need(Path(page['image']).parent == image.parent, 'Expected matching document and viewport')
+        image, digest, prefix = Path(page['image']), page['digest'], 'document'
     need(image.resolve() == image and image.parent.parent == area.resolve()
-         and image.name == f'view-{index+1}.png' and image.parent.name.startswith(record['stage']+'-'),
+         and image.name == f'{prefix}-{index+1}.png' and image.parent.name.startswith(record['stage']+'-'),
          'Expected original workspace capture')
     data = image.read_bytes()
-    need(data.startswith(b'\x89PNG\r\n\x1a\n') and sha256(data).hexdigest() == record['digests'][index],
+    need(data.startswith(b'\x89PNG\r\n\x1a\n') and sha256(data).hexdigest() == digest,
          'Capture changed since rendering')
     return data
 
@@ -49,8 +55,8 @@ def document(visual, head, final):
          and re.fullmatch('[a-f0-9]{40,64}',head), 'Expected checked invented captures on this head')
     first = read(area/'first.json')
     baseline = read(area/'baseline.json') if (area/'baseline.json').exists() else None
-    def figure(record, index, label, chosen=False):
-        data = b64encode(pixels(area,record,index)).decode('ascii')
+    def figure(record, index, label, chosen=False, full=False):
+        data = b64encode(pixels(area,record,index,full=full)).decode('ascii')
         return (f'<figure class="{"chosen" if chosen else ""}"><figcaption>{label}</figcaption>'
                 f'<img alt="{label}" src="data:image/png;base64,{data}"></figure>')
     html = ['<!doctype html><html lang="en"><meta charset="utf-8">',
@@ -80,11 +86,14 @@ def document(visual, head, final):
         width,height = view['viewport']
         title = f"{label} · {view['theme'].title()} · {width} × {height}"
         cols = 3 if baseline else 2
-        html.append(f'<details{" open" if not i else ""}><summary>{title}</summary>'
-                    f'<section style="--n:{cols};max-width:{cols*width+50}px">')
-        if baseline:
-            html.append(figure(baseline,i,'Before ticket'))
-        html.extend([figure(first,i,'Before critique'),figure(final,i,'Final build'),'</section></details>'])
+        for full in ([False,True] if view['layout']=='document' else [False]):
+            kind = ' · Full page' if full else ' · Viewport'
+            html.append(f'<details{" open" if not i and not full else ""}><summary>{title}{kind}</summary>'
+                        f'<section style="--n:{cols};max-width:{cols*width+50}px">')
+            if baseline:
+                html.append(figure(baseline,i,'Before ticket',full=full))
+            html.extend([figure(first,i,'Before critique',full=full),figure(final,i,'Final build',full=full),
+                         '</section></details>'])
     return ''.join(html)+'</html>'
 
 

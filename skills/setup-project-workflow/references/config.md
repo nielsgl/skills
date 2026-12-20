@@ -77,6 +77,8 @@ Set `pr_artifacts` to true only where publishing inspected invented pictures to 
 
 Use a dedicated static build and **invented data only** throughout fixtures, captures and anything attached to a PR. Never load a personal profile, secrets or real account data. See [the adapter example](../../../tests/fixtures/captures.json). Declare the build directory, HTML entry, two widths, both themes, and normal and awkward states. Each fresh context receives the declared storage, UTC clock and `window.captureFixture` including pairing state. Keep `clock` as a fixed UTC instant ending in `Z`. Each state may declare an IANA `time_zone` such as `"Europe/Amsterdam"` for local dates, hours and daylight saving. Omission preserves UTC.
 
+Set `"layout": "document"` on the adapter for an intentionally vertically scrolling screen. A state may override the adapter's layout. The default `"viewport"` keeps strict bounds. Document mode saves both the initial viewport and the full page without scrolling, clicking or changing the viewport. The checker allows reachable content below the fold and still checks horizontal overflow, clipped content, offscreen fixed elements and text overlap. The full page covers the outer document, not the contents of nested scroll regions or unloaded rows. Inspect both captures for invented data.
+
 Stub GET responses by local path. Each state's optional `response_statuses` maps those same paths to integer HTTP statuses from 200 through 599. The default is 200. Keep bodies in `responses` so JSON properties such as `status` and `body` remain ordinary data. Use a null body for 204, 205 and 304. Only GET is supported. A state can contain these fields alongside its clock, pairing, storage and readiness selectors.
 
 ```json

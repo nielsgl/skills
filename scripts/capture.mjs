@@ -90,13 +90,15 @@ async function capture(view, index) {
   await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${install})(${JSON.stringify(view.state)})`});
   const url = origin + '/' + view.entry;
   await call('Page.navigate',{url});
+  const full = view.layout === 'document';
   const deadline = Date.now() + 5000;
   const ready = `location.href === ${JSON.stringify(url)} && document.readyState === 'complete' &&
     ${JSON.stringify(view.state.ready)}.every(s => {
       const el = document.querySelector(s);
       if (!el?.checkVisibility({opacityProperty:true,visibilityProperty:true})) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0;
+      const limit = (${full} ? document.scrollingElement.scrollHeight : innerHeight);
+      return r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 && r.top < limit && r.bottom > 0;
     })`;
   while (!await evaluate(ready)) {
     if (Date.now() > deadline) throw Error('Expected fixture state absent in view ' + (index+1));
@@ -104,9 +106,16 @@ async function capture(view, index) {
   }
   await evaluate('document.fonts.ready.then(() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))');
   if (!await evaluate(ready)) throw Error('Fixture state changed');
-  const issues = await evaluate(`(${breakage})()`);
+  const issues = await evaluate(`(${breakage})(${full})`);
   const {data} = await call('Page.captureScreenshot',{format:'png'});
   writeFileSync(resolve(output, `view-${index+1}.png`), Buffer.from(data, 'base64'));
+  if (full) {
+    // Capture beyond the fold without resizing the viewport or moving the user.
+    const {cssContentSize} = await call('Page.getLayoutMetrics');
+    const clip = {x:0, y:0, width, height:Math.max(height,Math.ceil(cssContentSize.height)), scale:1};
+    const page = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip});
+    writeFileSync(resolve(output, `document-${index+1}.png`), Buffer.from(page.data,'base64'));
+  }
   await send('Target.disposeBrowserContext',{browserContextId});
   return issues;
 }

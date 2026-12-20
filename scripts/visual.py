@@ -100,6 +100,10 @@ def render(state, stage, option=None):
     images, issues = capture(root, matrix, folder)
     record = dict(head=git('rev-parse','HEAD'), stage=stage, images=[str(p) for p in images],
                   digests=[sha256(p.read_bytes()).hexdigest() for p in images], issues=issues)
+    for i,view in enumerate(matrix):
+        if view['layout'] == 'document':
+            path = folder/f'document-{i+1}.png'
+            record.setdefault('documents', {})[str(i)] = dict(image=str(path),digest=sha256(path.read_bytes()).hexdigest())
     save(folder/'capture.json',record)
     return images, record
 
@@ -148,7 +152,14 @@ def picture(state, config):
         return dict(capture=read(area/'first.json'), critique=read(area/'picture-review.json'))
     images, record = render(state,'first')
     save(area/'first.json',record)
-    critique = once(area,visual['builder'],config['review'],images)
+    # Keep the first impression next to the complete document for the one critique.
+    frames = []
+    for i,image in enumerate(images):
+        frames.append(image)
+        page = record.get('documents', {}).get(str(i))
+        if page:
+            frames.append(Path(page['image']))
+    critique = once(area,visual['builder'],config['review'],frames)
     return dict(capture=record,critique=critique)
 
 

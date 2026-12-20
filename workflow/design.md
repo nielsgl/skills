@@ -4,6 +4,8 @@ Only a `visual` object in the pinned begin result starts this procedure. The tri
 
 Use the pack returned by begin for all commands. Work in its ticket worktree. N means the issue number. Keep invented data only in the build, fixtures, images and any future PR attachments. Reject a live fallback or real account data before capture. The project adapter is pinned before the claim. It never accepts a worker URL, commands or replacement pictures.
 
+For a document layout, inspect the initial viewport and its matching full page. Option ranking and the guide keep the original viewport for first impressions. The single integrated critique and built-screen evidence include both views.
+
 For an existing screen, build the clean starting revision and run `scripts/visual N baseline` before editing. If it is a new screen or the old build lacks the required fixture state, disclose this and retain the before-critique comparison. Never substitute another view.
 
 1. Follow the pinned `skills/design/SKILL.md`. Record the intent under the returned visual workspace. Create `reference/index.html` there with its local assets. Use the same state and selectors as the project's declared adapter. Render with `scripts/visual N reference`, inspect the pictures and record what changed. Do this at least three times before writing the application change.

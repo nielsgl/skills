@@ -19,8 +19,10 @@ def relative(value):
 
 
 def views(adapter):
-    need(isinstance(adapter, dict) and set(adapter) == {'root', 'entry', 'data', 'states', 'themes', 'viewports'},
+    need(isinstance(adapter, dict) and set(adapter) - {'layout'} == {'root', 'entry', 'data', 'states', 'themes', 'viewports'},
          'Expected root, entry, data, states, themes and viewports')
+    layout = adapter.get('layout', 'viewport')
+    need(layout in ('viewport','document'), 'Use viewport or document layout')
     need(adapter['data'] == 'invented-only', 'Declare invented-only capture data')
     need(relative(adapter['root']) and relative(adapter['entry']) and adapter['entry'].endswith('.html'),
          'Use a dedicated build directory and relative HTML entry')
@@ -36,11 +38,12 @@ def views(adapter):
                        r'github_pat_|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,}',
                        json.dumps(states)), 'Remove credential-like values from invented fixtures')
     for state in states.values():
-        need(isinstance(state, dict) and set(state) - {'time_zone','response_statuses'} == {'clock','pairing','ready','storage','responses'},
+        need(isinstance(state, dict) and set(state) - {'time_zone','response_statuses','layout'} == {'clock','pairing','ready','storage','responses'},
              'Specify clock, pairing, ready, storage and responses for each invented fixture')
         need(isinstance(state['clock'], str) and re.fullmatch(
             r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z', state['clock']), 'Use a fixed UTC clock')
         datetime.fromisoformat(state['clock'])
+        need(state.get('layout',layout) in ('viewport','document'), 'Use viewport or document layout')
         zone = state.get('time_zone', 'UTC')
         need(isinstance(zone, str) and bool(zone), 'Declare an IANA time_zone or UTC')
         try:
@@ -61,7 +64,7 @@ def views(adapter):
         need('/' + adapter['entry'] not in state['responses'], 'Fixture responses cannot replace the entry')
         need(isinstance(state['ready'], list) and state['ready'] and all(isinstance(s, str) and s.strip()
              for s in state['ready']), 'Supply visible CSS selectors proving the expected state')
-    return [dict(entry=adapter['entry'], theme=t, viewport=size, state=state)
+    return [dict(entry=adapter['entry'], theme=t, viewport=size, state=state, layout=state.get('layout',layout))
             for state,t,size in itertools.product(states.values(), themes, sizes)]
 
 
@@ -84,7 +87,8 @@ def capture(root, matrix, output):
          and all(isinstance(row, list) and all(isinstance(m, str) for m in row) for row in issues),
          'Invalid mechanical result')
     images = [output/f'view-{i+1}.png' for i in range(len(matrix))]
-    need(all(p.read_bytes().startswith(b'\x89PNG\r\n\x1a\n') for p in images), 'Invalid captures')
+    documents = [output/f'document-{i+1}.png' for i,v in enumerate(matrix) if v['layout']=='document']
+    need(all(p.read_bytes().startswith(b'\x89PNG\r\n\x1a\n') for p in images + documents), 'Invalid captures')
     return images, [f'view {i}: {issue}' for i, row in enumerate(issues, 1) for issue in row]
 
 
@@ -107,8 +111,13 @@ def probe(adapter):
         zones = {s.get('time_zone','UTC') for s in adapter['states'].values()}
         for zone in sorted(zones - {checks[0]['state'].get('time_zone','UTC')}):
             checks.append(dict(checks[0], state=dict(checks[0]['state'], time_zone=zone)))
+        if any(v['layout']=='document' for v in matrix):
+            (root/'long.html').write_text('<!doctype html><body style="margin:0"><main style="height:4400px">'
+                                          '<button style="margin-top:4250px">More</button></main>')
+            checks.append(dict(checks[0],entry='long.html',layout='document',
+                               state=dict(checks[0]['state'],ready=['button'])))
         _, issues = capture(root, checks, root)
-        need(not any(i.startswith('view 1:') for i in issues) and
-             all(any(i.startswith('view 2: ' + k) for i in issues)
-                 for k in ('outside viewport','horizontal scrolling','overlapping text')),
+        need(all(i.startswith('view 2:') for i in issues), 'Clean layout failed mechanical self-test')
+        required = ('outside viewport','horizontal scrolling','overlapping text')
+        need(all(any(i.startswith('view 2: ' + k) for i in issues) for k in required),
              'Mechanical self-test must accept a clean layout and catch all three failures')

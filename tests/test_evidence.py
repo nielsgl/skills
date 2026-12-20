@@ -102,3 +102,23 @@ class EvidenceTest(unittest.TestCase):
             self.assertTrue(result['changed'])
             self.assertEqual(Path(result['picture']).read_bytes(),(self.area/'checked-test/view-1.png').read_bytes())
             self.assertFalse(snapshot(self.state,'schedule')['changed'])
+
+    def test_checked_document_pairs_keep_initial_viewports(self):
+        self.visual['adapter']['states']['awkward']['layout'] = 'document'
+        for stage in ['baseline','first','checked']:
+            file = self.area/(stage+'.json')
+            rec = read(file)
+            rec['documents'] = {}
+            for i in range(4,8):
+                path = Path(rec['images'][i]).with_name(f'document-{i+1}.png')
+                data = b'\x89PNG\r\n\x1a\nfull'
+                path.write_bytes(data)
+                rec['documents'][str(i)] = dict(image=str(path),digest=sha256(data).hexdigest())
+            save(file,rec)
+        body = Path(prepare(self.state)['path']).read_text()
+        self.assertEqual(body.count('data:image/png;base64,'),42)
+        self.assertEqual(body.count(' · Full page'),4)
+        self.assertEqual(body.count(' · Viewport'),8)
+        path.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError,'Capture changed'):
+            prepare(self.state)

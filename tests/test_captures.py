@@ -105,3 +105,51 @@ class StatusTest(unittest.TestCase):
             </script>""")
             matrix = views(data)
             self.assertFalse(capture(root,[matrix[0],matrix[-1]],root)[1])
+
+
+class DocumentTest(unittest.TestCase):
+    def test_strict_default_and_per_state_override(self):
+        data = adapter()
+        self.assertEqual({v['layout'] for v in views(data)}, {'viewport'})
+        data['layout'] = 'document'
+        data['states']['normal']['layout'] = 'viewport'
+        matrix = views(data)
+        self.assertEqual([v['layout'] for v in matrix],['viewport']*4+['document']*4)
+        for obj in [data['states']['normal'], data]:
+            obj['layout'] = 'auto'
+            with self.assertRaisesRegex(ValueError, 'layout'):
+                views(data)
+            del obj['layout']
+
+    @unittest.skipUnless(os.environ.get('PACK_CAPTURE_TEST'), 'requires installed Chrome and Node')
+    def test_scrollable_height_and_unreachable_controls(self):
+        data = dict(adapter(),layout='document')
+        probe(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'index.html').write_text("""<!doctype html><style>
+            body{margin:0}main{height:1300px}button{margin-top:1100px}
+            </style><main><button>Last</button></main>""")
+            (root/'broken.html').write_text("""<!doctype html><main style="height:1400px">
+            <section style="height:50px;overflow:hidden"><button style="margin-top:180px">Clipped</button></section>
+            <button id="lost" style="position:fixed;top:950px">Lost</button>
+            <p style="position:absolute;top:1000px">One</p><p style="position:absolute;top:1000px">Two</p>
+            <section style="width:1600px">Overflow</section></main>""")
+            (root/'locked.html').write_text('<!doctype html><body style="overflow:hidden"><main style="height:1300px">'
+                                           '<button id="locked" style="margin-top:1100px">Lost</button></main>')
+            v = views(data)[1]
+            v['state']['ready'] = ['main']
+            deep = dict(v,state=dict(v['state'],ready=['button']))
+            shots, issues = capture(root,[deep,dict(v,layout='viewport'),dict(v,entry='broken.html'),
+                                           dict(v,entry='locked.html')],root)
+            def dimensions(path):
+                import struct
+                return struct.unpack('>II',path.read_bytes()[16:24])
+            self.assertEqual(dimensions(shots[0]),(390,844))
+            self.assertEqual(dimensions(root/'document-1.png'),(390,1300))
+            self.assertFalse((root/'document-2.png').exists())
+            self.assertFalse(any(i.startswith('view 1:') for i in issues),issues)
+            for issue in ('2: outside viewport: button','3: clipped content: button',
+                          '3: outside viewport: #lost','3: horizontal scrolling',
+                          '3: overlapping text: p and p','4: outside viewport: #locked'):
+                self.assertIn('view '+issue,issues)
