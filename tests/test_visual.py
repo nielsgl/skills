@@ -135,3 +135,25 @@ class EngineeringReviewTest(unittest.TestCase):
                 prompt = provider.call_args.args[1]
                 self.assertEqual('Do not start design steps' in prompt, not marked)
                 self.assertEqual('Picture advice is optional' in prompt, marked)
+
+
+class LargeMarkTest(unittest.TestCase):
+    def test_only_declared_large_mark_starts_comparison(self):
+        with fixture(), patch('visual.probe'):
+            declare()
+            cfg = config(SETTINGS)
+            table = Path(TRIAGE)
+            base = table.read_text()
+            def classify(*names):
+                ticket = dict(labels=[dict(name=name) for name in names])
+                return classification(preflight(cfg), ticket, 'codex')
+            self.assertEqual(classify('visual-large'), {})
+            for collision in ('', 'screen', 'ready-for-agent'):
+                table.write_text(base + f'| visual-large | {collision} | New |\n')
+                with self.assertRaisesRegex(ValueError, 'visual-large'):
+                    preflight(cfg)
+            table.write_text(base + '| visual-large | rebuild | New |\n')
+            self.assertFalse(classify('screen')['visual']['large'])
+            self.assertTrue(classify('rebuild')['visual']['large'])
+            self.assertTrue(classify('screen','rebuild')['visual']['large'])
+            self.assertEqual(classify('visual-large'), {})

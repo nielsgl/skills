@@ -60,8 +60,9 @@ Declare the meaning and spelling once in the project's `docs/agents/triage-label
 | Skill role | GitHub label | Meaning |
 | --- | --- | --- |
 | `visual` | `visual` | Changes what people see. Use the single-reference design workflow. |
+| `visual-large` | `visual-large` | New or reworked screen. Compare three options. Implies visual. |
 
-The second column may use a different label. Declare the following in the project configuration together with that role.
+Projects may omit the large role. When both marks occur, the large role wins. The second column may use a different label. Declare the following in the project configuration together with that role.
 
 ```toml
 [visual]

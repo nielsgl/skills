@@ -23,15 +23,19 @@ def project_file(path, revision, root):
 def preflight(c, revision=None, root=Path('.')):
     visual = c.get('visual', {})
     table = project_file(TRIAGE, revision, root)
-    labels = []
+    roles = {"visual": [], "visual-large": []}
     for line in table.splitlines():
         cells = [v.strip().strip('`') for v in line.strip().strip('|').split('|')]
-        if len(cells) >= 2 and cells[0] == 'visual':
-            labels.append(cells[1])
-    if not labels and not any(visual.values()):
+        if len(cells) >= 2 and cells[0] in roles:
+            roles[cells[0]].append(cells[1])
+    labels, large = roles.values()
+    if not labels and not large and not any(visual.values()):
         return None
     need(len(labels) == 1 and labels[0] and labels[0] not in c['labels'].values(),
          f'Visual preflight: declare one distinct visual role and GitHub label in {TRIAGE}')
+    if large:
+        need(len(large) == 1 and large[0] and large != labels and large[0] not in c['labels'].values(),
+             f'Visual preflight: choose a distinct visual-large GitHub label in {TRIAGE}')
     need(visual.get('mechanical') == 'viewport',
          'Visual preflight: set [visual] mechanical = "viewport" for the built-in breakage check')
     path = visual.get('adapter')
@@ -46,16 +50,20 @@ def preflight(c, revision=None, root=Path('.')):
         probe(adapter)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f'Visual preflight failed for {path}: {exc}') from exc
-    return dict(label=labels[0], adapter=adapter)
+    return dict(label=labels[0], large_label=large[0] if large else None, adapter=adapter)
 
 
 def classification(policy, issue, host):
-    if not policy or policy['label'] not in {label['name'] for label in issue['labels']}:
+    if not policy:
+        return {}
+    labels = {label['name'] for label in issue['labels']}
+    large = bool(policy.get('large_label') and policy['large_label'] in labels)
+    if not large and policy['label'] not in labels:
         return {}
     host = host or ('codex' if os.environ.get('CODEX_THREAD_ID') else
                     'claude' if os.environ.get('CLAUDE_SESSION_ID') else None)
     need(host in ('codex', 'claude'), 'Visual preflight: identify the builder with --host codex or --host claude')
-    return {'visual': dict(policy, builder=host)}
+    return {'visual': dict(policy, builder=host, large=large)}
 
 
 def unmarked_note(state, config, head):
