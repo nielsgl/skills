@@ -36,7 +36,7 @@ def views(adapter):
                        r'github_pat_|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,}',
                        json.dumps(states)), 'Remove credential-like values from invented fixtures')
     for state in states.values():
-        need(isinstance(state, dict) and set(state) - {'time_zone'} == {'clock','pairing','ready','storage','responses'},
+        need(isinstance(state, dict) and set(state) - {'time_zone','response_statuses'} == {'clock','pairing','ready','storage','responses'},
              'Specify clock, pairing, ready, storage and responses for each invented fixture')
         need(isinstance(state['clock'], str) and re.fullmatch(
             r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z', state['clock']), 'Use a fixed UTC clock')
@@ -51,6 +51,13 @@ def views(adapter):
         need(isinstance(state['storage'], dict) and all(isinstance(v, str) for v in state['storage'].values())
              and isinstance(state['responses'], dict) and all(k.startswith('/') and not k.startswith('//')
              for k in state['responses']), 'Only local fixture paths and string storage values are allowed')
+        statuses = state.get('response_statuses', {})
+        need(isinstance(statuses, dict) and statuses.keys() <= state['responses'].keys(),
+             'Declare response_statuses only for stubbed GET paths')
+        for path, code in statuses.items():
+            need(type(code) is int and 200 <= code <= 599, 'Use an integer HTTP status from 200 to 599')
+            need(code not in (204, 205, 304) or state['responses'][path] is None,
+                 'Use a null fixture for HTTP 204, 205 or 304')
         need('/' + adapter['entry'] not in state['responses'], 'Fixture responses cannot replace the entry')
         need(isinstance(state['ready'], list) and state['ready'] and all(isinstance(s, str) and s.strip()
              for s in state['ready']), 'Supply visible CSS selectors proving the expected state')
@@ -94,7 +101,7 @@ def probe(adapter):
         (root/'broken.html').write_text(
             '<!doctype html><body><section style="width:5000px">Overflow</section>'
             '<p style="position:absolute;top:50px">One</p><p style="position:absolute;top:50px">Two</p>')
-        checks = [dict(matrix[0], entry=entry, state=dict(matrix[0]['state'], ready=[selector], responses={}))
+        checks = [dict(matrix[0], entry=entry, state=dict(matrix[0]['state'], ready=[selector], responses={}, response_statuses={}))
                   for entry,selector in [('probe.html','#ok'),('broken.html','section')]]
         # Exercise every declared zone in the browser before claiming a ticket.
         zones = {s.get('time_zone','UTC') for s in adapter['states'].values()}

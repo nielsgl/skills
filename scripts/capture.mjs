@@ -25,8 +25,11 @@ const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
 function reply(request) {
   const url = new URL(request.url);
   if (url.origin !== origin || request.method !== 'GET') throw Error('non-fixture request');
-  if (Object.hasOwn(current.responses, url.pathname))
-    return ['application/json', Buffer.from(JSON.stringify(current.responses[url.pathname]))];
+  if (Object.hasOwn(current.responses, url.pathname)) {
+    const status = current.response_statuses?.[url.pathname] ?? 200;
+    const body = [204, 205, 304].includes(status) ? '' : JSON.stringify(current.responses[url.pathname]);
+    return ['application/json', Buffer.from(body), status];
+  }
   const file = realpathSync(resolve(root, '.' + decodeURIComponent(url.pathname)));
   const type = types[extname(file)];
   if (!file.startsWith(root + sep) || !type) throw Error('outside static build');
@@ -36,8 +39,8 @@ function handle({id, method, params, sessionId, error, result}) {
   if (method === 'Fetch.requestPaused') {
     const {requestId, request} = params;
     try {
-      const [type, content] = reply(request);
-      send('Fetch.fulfillRequest', {requestId, responseCode:200,
+      const [type, content, responseCode = 200] = reply(request);
+      send('Fetch.fulfillRequest', {requestId, responseCode,
         responseHeaders:[{name:'Content-Type', value:type}], body:content.toString('base64')}, sessionId).catch(()=>{});
     } catch {
       send('Fetch.failRequest', {requestId, errorReason:'BlockedByClient'}, sessionId).catch(()=>{});

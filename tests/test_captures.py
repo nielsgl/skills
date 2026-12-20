@@ -75,3 +75,33 @@ class TimeZoneTest(unittest.TestCase):
             </script>""")
             matrix = views(data)
             self.assertFalse(capture(root,[matrix[0],matrix[-1]],root)[1])
+
+
+class StatusTest(unittest.TestCase):
+    def test_require_matching_stubs_and_valid_statuses(self):
+        for statuses in (None, [], {'/other':403}, {'/a':True}, {'/a':'503'}, {'/a':199},
+                         {'/a':600}, {'/a':204}, {'/a':205}, {'/a':304}):
+            data = adapter()
+            data['states']['normal'].update(responses={'/a':{}},response_statuses=statuses)
+            with self.subTest(statuses=statuses), self.assertRaises(ValueError):
+                views(data)
+
+    @unittest.skipUnless(os.environ.get('PACK_CAPTURE_TEST'), 'requires installed Chrome and Node')
+    def test_http_errors_and_unmodified_legacy_json(self):
+        data = adapter()
+        for state,code in zip(data['states'].values(),[403,503]):
+            state.update(ready=[f'#status-{code}'],responses={
+                '/error':{'status':'offline'}, '/empty':None, '/plain':{'status':409,'body':'ordinary'}},
+                response_statuses={'/error':code,'/empty':204})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'index.html').write_text("""<!doctype html><body>Fixture<script type="module">
+            const [error,plain,empty]=await Promise.all(['/error','/plain','/empty'].map(p=>fetch(p)));
+            const original=await plain.json();
+            const denied=await fetch('/error',{method:'POST'}).then(()=>false,()=>true);
+            if (denied && !error.ok && (await error.json()).status==='offline' &&
+                plain.status===200 && original.status===409 && original.body==='ordinary' &&
+                empty.status===204 && await empty.text()==='') document.body.id='status-'+error.status;
+            </script>""")
+            matrix = views(data)
+            self.assertFalse(capture(root,[matrix[0],matrix[-1]],root)[1])

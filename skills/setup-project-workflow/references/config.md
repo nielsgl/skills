@@ -77,7 +77,17 @@ Set `pr_artifacts` to true only where publishing inspected invented pictures to 
 
 Use a dedicated static build and **invented data only** throughout fixtures, captures and anything attached to a PR. Never load a personal profile, secrets or real account data. See [the adapter example](../../../tests/fixtures/captures.json). Declare the build directory, HTML entry, two widths, both themes, and normal and awkward states. Each fresh context receives the declared storage, UTC clock and `window.captureFixture` including pairing state. Keep `clock` as a fixed UTC instant ending in `Z`. Each state may declare an IANA `time_zone` such as `"Europe/Amsterdam"` for local dates, hours and daylight saving. Omission preserves UTC.
 
-Stub GET responses by local path. Set visible `ready` selectors that prove pairing and expected data actually rendered. Review the pictures for accidental personal content. Declaring the data origin cannot prove every pixel is safe.
+Stub GET responses by local path. Each state's optional `response_statuses` maps those same paths to integer HTTP statuses from 200 through 599. The default is 200. Keep bodies in `responses` so JSON properties such as `status` and `body` remain ordinary data. Use a null body for 204, 205 and 304. Only GET is supported. A state can contain these fields alongside its clock, pairing, storage and readiness selectors.
+
+```json
+{
+  "time_zone": "Europe/Amsterdam",
+  "responses": {"/schedule": {"status": "unavailable"}, "/account": {"status": "forbidden"}},
+  "response_statuses": {"/schedule": 503, "/account": 403}
+}
+```
+
+Set visible `ready` selectors that prove pairing and expected data actually rendered. Review the pictures for accidental personal content. Declaring the data origin cannot prove every pixel is safe.
 
 The adapter is JSON, never a project command or URL. Node and Chrome or Chromium are optional host prerequisites for this mode. The pack serves build files inside a private browser pipe, denies unrecognised requests and tests the built-in viewport checker against clean and broken pages during preflight. Unknown adapter fields, missing fixture declarations and missing or invalid checks fail before a ticket is claimed. Report any existing project check that could fall back to a live target on unknown flags. Never use it to capture.
 
