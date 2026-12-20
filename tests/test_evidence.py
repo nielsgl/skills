@@ -73,3 +73,19 @@ class EvidenceTest(unittest.TestCase):
         self.visual['adapter']['data'] = 'personal'
         with self.assertRaisesRegex(ValueError,'invented'):
             prepare(self.state)
+
+    def test_setup_preserves_guide_and_shipped_picture(self):
+        from guide import setup, snapshot, GUIDE
+        from contextlib import chdir
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch('guide.git',side_effect=lambda *a: HEAD if a[0]=='rev-parse' else ''):
+            self.assertTrue(setup()['created'])
+            self.assertEqual(GUIDE.read_text().count('## '),3)
+            GUIDE.write_text('Project decisions')
+            self.assertFalse(setup()['created'])
+            self.assertEqual(GUIDE.read_text(),'Project decisions')
+            with self.assertRaises(ValueError):
+                snapshot(self.state,'../outside')
+            result = snapshot(self.state,'schedule')
+            self.assertTrue(result['changed'])
+            self.assertEqual(Path(result['picture']).read_bytes(),(self.area/'checked-test/view-1.png').read_bytes())
+            self.assertFalse(snapshot(self.state,'schedule')['changed'])

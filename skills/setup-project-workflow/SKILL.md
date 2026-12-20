@@ -26,4 +26,6 @@ Write `.agents/workflow.toml` using [the config reference](references/config.md)
 
 Use [the delivery guide](references/delivery.md) to identify project decisions, and [the ticket guide](references/tickets.md) for planning guidance missing from this repository. Link the published config, ticket guide and implement-ticket entry point from the agent instructions. Remove conflicting routing as part of the same setup edit. Keep the shared procedure in the pack.
 
+At the project root, run the pack’s `scripts/workflow-config design-guide`. If created, fill the one-page `docs/agents/design.md` from existing product sources. Record the scale, reusable parts and a small set of approved screens. Reuse an existing design system by linking it. Only include approved pictures known to use invented data. Leave gaps explicit without delaying setup or tickets. Preserve an existing guide on reruns. For visual projects confirm publication authority once during configuration, test a declared screen and set the two roles in the triage table as applicable.
+
 From the returned pack directory, use its scripts/workflow-config validate against the project file. Walk a normal issue and a human-review issue through the configured commands. Rerunning on the same decisions should yield no edits. Show the diff. Publish only when authorized.

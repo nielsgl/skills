@@ -197,16 +197,21 @@ def command(args):
     from pack import locked, read, storage, ticket
     parser = argparse.ArgumentParser(prog='visual')
     parser.add_argument('issue',type=int)
-    parser.add_argument('stage',choices=['baseline','reference','compare','picture','respond','check','evidence'])
+    parser.add_argument('stage',choices=['baseline','reference','compare','picture','respond','check','evidence','guide'])
     parser.add_argument('answers',nargs='?',type=Path)
     parser.add_argument('--option',choices=list('ABC'))
+    parser.add_argument('--screen')
     opt = parser.parse_args(args)
+    need((opt.stage == 'guide') == (opt.screen is not None), 'Only guide takes a required --screen slug')
     need(not opt.option or opt.stage == 'reference', 'Only reference takes an option')
     need((opt.stage == 'respond') == bool(opt.answers), 'Only respond takes an answers file')
     with locked(storage()/str(opt.issue)/'lock'):
         _, state, config = ticket(opt.issue)
         need('visual' in state and not state.get('released'), 'Expected an active marked ticket')
         need(Path.cwd().resolve() == Path(state['worktree']).resolve(), 'Use the dedicated ticket worktree')
+        if opt.stage == 'guide':
+            from guide import snapshot
+            return snapshot(state,opt.screen)
         if opt.stage == 'baseline':
             from pack import save
             path = Path(state['visual']['workspace'])/'baseline.json'

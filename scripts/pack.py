@@ -382,6 +382,7 @@ def main():
         parser = argparse.ArgumentParser()
         cmd = parser.add_subparsers(dest="cmd", required=True)
         cmd.add_parser("validate").add_argument("file", nargs="?", default=CONFIG)
+        cmd.add_parser("design-guide")
         cmd.add_parser("planning-rules")
         cmd.add_parser("check-pack").add_argument("issue", type=int)
         start = cmd.add_parser("begin")
@@ -397,6 +398,9 @@ def main():
         if opt.cmd == "check-pack":
             check_pack(read(storage() / str(opt.issue) / "run.json"))
             result = {"complete": True, "issue": opt.issue}
+        elif opt.cmd == "design-guide":
+            from guide import setup
+            result = setup()
         elif opt.cmd == "planning-rules":
             result = planning_rules()
         elif opt.cmd == "validate":
