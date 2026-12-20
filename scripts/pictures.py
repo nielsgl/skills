@@ -19,7 +19,7 @@ def request(name, settings, images, folder, timeout, prompt, schema):
         content = [{'type':'text', 'text':prompt}]
         for image in images:
             content.append({'type':'image', 'source':{'type':'base64', 'media_type':'image/png',
-                            'data':b64encode(image.read_bytes()).decode('ascii')}})
+                            'data':b64encode(image).decode('ascii')}})
         prompt = json.dumps({'type':'user', 'message':{'role':'user','content':content}}) + '\n'
         args = ['claude','-p','--strict-mcp-config','--setting-sources','','--tools','',
                 '--disable-slash-commands','--permission-mode','dontAsk','--no-session-persistence',
@@ -36,7 +36,7 @@ def request(name, settings, images, folder, timeout, prompt, schema):
             args += ['-c', 'model_reasoning_effort=' + json.dumps(effort)]
         for index, image in enumerate(images):
             picture = folder / f'{index}.png'
-            picture.write_bytes(image.read_bytes())
+            picture.write_bytes(image)
             args.append(f'--image={picture}')
     if model:
         args += ['--model',model]
@@ -54,7 +54,7 @@ def request(name, settings, images, folder, timeout, prompt, schema):
 
 def critique(name, settings, images, folder, timeout):
     prompt = (ROOT/'skills/design-review/SKILL.md').read_text().split('## Picture review\n', 1)[1]
-    result = request(name, settings, images, folder, timeout, prompt, SCHEMA)
+    result = request(name, settings, [p.read_bytes() for p in images], folder, timeout, prompt, SCHEMA)
     need(isinstance(result,dict) and set(result) == {'strength','weaknesses'}
          and isinstance(result['weaknesses'],list) and len(result['weaknesses']) == 3
          and all(isinstance(s,str) and s.strip() for s in [result['strength'], *result['weaknesses']]),

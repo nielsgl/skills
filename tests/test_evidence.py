@@ -74,6 +74,19 @@ class EvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'invented'):
             prepare(self.state)
 
+    def test_changed_option_cannot_reach_a_reviewer(self):
+        from visual import compare
+        self.visual['builder'] = 'codex'
+        (self.area/'selection.json').unlink()
+        for letter in 'ABC':
+            path = self.area/f'reference-{letter}.json'
+            save(path,dict(read(path),round=3))
+        (self.area/'reference-C-test/view-2.png').write_bytes(b'substitute')
+        with patch('pictures.rank') as rank:
+            with self.assertRaisesRegex(ValueError,'Capture changed'):
+                compare(self.state,dict(review={}))
+            rank.assert_not_called()
+
     def test_setup_preserves_guide_and_shipped_picture(self):
         from guide import setup, snapshot, GUIDE
         from contextlib import chdir

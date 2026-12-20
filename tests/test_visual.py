@@ -178,5 +178,6 @@ class OptionTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'three times'):
                         compare(state,cfg)
                     self.assertEqual(reference(state,letter)['round'],i+1)
-            compare(state,cfg)
-            self.assertEqual(rank.call_args.args[-1]['C'],[Path('C0'),Path('C1')])
+            with patch('evidence.pixels', side_effect=lambda area,record,i: record['images'][i].encode()):
+                compare(state,cfg)
+            self.assertEqual(rank.call_args.args[-1]['C'],[b'C0',b'C1'])

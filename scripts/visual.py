@@ -127,14 +127,15 @@ def compare(state, config):
     if (area/'selection.json').exists():
         return read(area/'selection.json')
     adapter = visual['adapter']
-    from evidence import normal_views
+    from evidence import normal_views, pixels
     indices = normal_views(adapter)
-    pairs = {}
+    records = {}
     for option in OPTIONS:
         path = area/f'reference-{option}.json'
         need(path.exists() and read(path)['round'] >= 3, f'Render and inspect option {option} at least three times')
-        images = read(path)['images']
-        pairs[option] = [Path(images[i]) for i in indices]
+        records[option] = read(path)
+    # Recheck the exact bytes that leave this workspace, including on resume.
+    pairs = {k:[pixels(area, record, i) for i in indices] for k,record in records.items()}
     return rank(area, visual['builder'], config['review'], pairs)
 
 
