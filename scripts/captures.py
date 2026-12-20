@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import re
 import tempfile
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pack import ROOT, need
 from reviewer_process import run_reviewer, review_signals
@@ -35,11 +36,17 @@ def views(adapter):
                        r'github_pat_|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,}',
                        json.dumps(states)), 'Remove credential-like values from invented fixtures')
     for state in states.values():
-        need(isinstance(state, dict) and set(state) == {'clock','pairing','ready','storage','responses'},
+        need(isinstance(state, dict) and set(state) - {'time_zone'} == {'clock','pairing','ready','storage','responses'},
              'Specify clock, pairing, ready, storage and responses for each invented fixture')
         need(isinstance(state['clock'], str) and re.fullmatch(
             r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z', state['clock']), 'Use a fixed UTC clock')
         datetime.fromisoformat(state['clock'])
+        zone = state.get('time_zone', 'UTC')
+        need(isinstance(zone, str) and bool(zone), 'Declare an IANA time_zone or UTC')
+        try:
+            ZoneInfo(zone)
+        except (ValueError, ZoneInfoNotFoundError, OSError) as exc:
+            raise ValueError('Unknown capture time_zone. Use an IANA name or UTC') from exc
         need(isinstance(state['pairing'], str) and state['pairing'].strip(), 'Declare pairing state')
         need(isinstance(state['storage'], dict) and all(isinstance(v, str) for v in state['storage'].values())
              and isinstance(state['responses'], dict) and all(k.startswith('/') and not k.startswith('//')
@@ -89,6 +96,10 @@ def probe(adapter):
             '<p style="position:absolute;top:50px">One</p><p style="position:absolute;top:50px">Two</p>')
         checks = [dict(matrix[0], entry=entry, state=dict(matrix[0]['state'], ready=[selector], responses={}))
                   for entry,selector in [('probe.html','#ok'),('broken.html','section')]]
+        # Exercise every declared zone in the browser before claiming a ticket.
+        zones = {s.get('time_zone','UTC') for s in adapter['states'].values()}
+        for zone in sorted(zones - {checks[0]['state'].get('time_zone','UTC')}):
+            checks.append(dict(checks[0], state=dict(checks[0]['state'], time_zone=zone)))
         _, issues = capture(root, checks, root)
         need(not any(i.startswith('view 1:') for i in issues) and
              all(any(i.startswith('view 2: ' + k) for i in issues)

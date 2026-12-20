@@ -47,3 +47,31 @@ class AdapterTest(unittest.TestCase):
             (root/'index.html').write_text('<p data-ready="normal">Missing pair</p><p style="visibility:hidden" data-paired="yes">Pair</p>')
             with self.assertRaisesRegex(ValueError, 'Expected fixture state absent'):
                 capture(root, views(data)[:1], root)
+
+
+class TimeZoneTest(unittest.TestCase):
+    def test_invalid_zone_fails_preflight_validation(self):
+        for zone in ('', '../region', 'Missing/Nowhere', None, 3):
+            data = adapter()
+            data['states']['awkward']['time_zone'] = zone
+            with self.subTest(zone=zone), self.assertRaisesRegex(ValueError,'time_zone'):
+                views(data)
+
+    @unittest.skipUnless(os.environ.get('PACK_CAPTURE_TEST'), 'requires installed Chrome and Node')
+    def test_browser_local_day_and_utc_default(self):
+        data = adapter()
+        data['states']['normal']['time_zone'] = 'Europe/Amsterdam'
+        for state in data['states'].values():
+            state.update(clock='2031-04-12T23:30:00Z',ready=['#correct'])
+        probe(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'index.html').write_text("""<!doctype html><body>Clock<script>
+            const date=new Date(), zone=window.captureFixture.time_zone ?? 'UTC';
+            const local=zone==='Europe/Amsterdam';
+            if (Intl.DateTimeFormat().resolvedOptions().timeZone===zone &&
+                date.getDate()===(local?13:12) && date.getHours()===(local?1:23) &&
+                Date.now()===Date.parse('2031-04-12T23:30:00Z')) document.body.id='correct';
+            </script>""")
+            matrix = views(data)
+            self.assertFalse(capture(root,[matrix[0],matrix[-1]],root)[1])

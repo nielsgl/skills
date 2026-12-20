@@ -80,7 +80,7 @@ async function capture(view, index) {
   };
   const [width,height] = view.viewport;
   await call('Emulation.setDeviceMetricsOverride',{width,height,mobile:false,deviceScaleFactor:1});
-  await call('Emulation.setTimezoneOverride',{timezoneId:'UTC'});
+  await call('Emulation.setTimezoneOverride',{timezoneId:view.state.time_zone ?? 'UTC'});
   await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:view.theme}]});
   await call('Fetch.enable',{patterns:[{urlPattern:'*'}]});
   await call('Page.enable');
