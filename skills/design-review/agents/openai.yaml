@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design Review"
+  short_description: "Suggest three improvements from the supplied pictures"
+  default_prompt: "Use $design-review for one picture-only round of improvements."
+policy:
+  allow_implicit_invocation: false

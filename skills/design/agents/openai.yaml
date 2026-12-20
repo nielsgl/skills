@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design"
+  short_description: "Carry a complete screen reference into a working app"
+  default_prompt: "Use $design to build the marked ticket from a standalone screen."
+policy:
+  allow_implicit_invocation: false

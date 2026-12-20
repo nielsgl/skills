@@ -55,3 +55,7 @@ This trusts the local OS account and its host transcripts. Use it only with pers
 Repair checks distinguish a rerun of an original finding from a regression demonstrated on both commits. New variants appear in the parent summary with their original reviewer level. Ticket resolution comments retain the complete evidence.
 
 For human-review labels, projects that allow transcript-verified approval can publish `chat_approval = true` under `[landing]`. A blocker acceptance, an operator observation and an ordinary approval are distinct decisions. The worker can request one explicit combined reply for a successful operator check and approval of the same head.
+
+## Visual skills
+
+Use `$design` or `/design` for one complete standalone reference and its integration. Use `$design-review` or `/design-review` for a single advisory critique of the built screen. Both require explicit invocation. A project may declare frontend-design for the initial reference. No third-party design skill is required.
