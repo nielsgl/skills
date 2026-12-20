@@ -61,7 +61,7 @@ def scratch_processes(scratch):
                 yield pid
 
 
-def orphan_has_marker(pid, marker):
+def has_marker(pid, marker):
     # A CLI can exit before a detached job does, even if the job left scratch.
     # Inspect only new orphans; never log a process environment.
     if Path("/proc/self/environ").exists():
@@ -76,7 +76,8 @@ def orphan_has_marker(pid, marker):
 def child_jobs(process, scratch, marker, existing_orphans, limits):
     jobs = {process.pid}
     with cleanup_step(limits, "inspect scratch jobs"):
-        jobs.update(scratch_processes(scratch))
+        # Sharing a directory is not evidence that we started a process.
+        jobs.update(pid for pid in scratch_processes(scratch) if has_marker(pid, marker))
     tree = ""
     with cleanup_step(limits, "inspect reviewer process tree"):
         tree = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid="], text=True, timeout=5)
@@ -84,7 +85,7 @@ def child_jobs(process, scratch, marker, existing_orphans, limits):
     for row in tree.splitlines():
         pid, parent, group = map(int, row.split())
         children.setdefault(parent, []).append(pid)
-        if group == process.pid or (parent == 1 and existing_orphans is not None and pid not in existing_orphans and orphan_has_marker(pid, marker)):
+        if group == process.pid or (parent == 1 and existing_orphans is not None and pid not in existing_orphans and has_marker(pid, marker)):
             jobs.add(pid)
     pending = list(jobs)
     while pending:
@@ -103,11 +104,6 @@ def stop_reviewer(process, scratch, marker, existing_orphans, limits):
                     os.kill(pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-    with cleanup_step(limits, "stop reviewer process group"):
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
     with cleanup_step(limits, "reap reviewer"):
         process.kill()
         process.wait(timeout=5)

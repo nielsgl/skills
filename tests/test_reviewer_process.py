@@ -44,6 +44,18 @@ class ReviewerProcessTest(unittest.TestCase):
             self.assertIn("lsof",limits)
             self.assertIn("inspect reviewer process tree: ps denied",limits)
 
+    def test_unrelated_process_in_scratch_survives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp).resolve()
+            other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"], cwd=scratch)
+            try:
+                run_reviewer([sys.executable, "-c", "pass"], input="", timeout=5,
+                             scratch=scratch, stream_result=False)
+                self.assertIsNone(other.poll())
+            finally:
+                other.kill()
+                other.wait()
+
     def test_detached_background_job_is_removed_on_result_and_timeout(self):
         for result in (True, False):
             with self.subTest(result=result), tempfile.TemporaryDirectory() as tmp:
