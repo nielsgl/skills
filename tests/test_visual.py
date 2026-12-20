@@ -115,3 +115,23 @@ class RoundTest(unittest.TestCase):
             render.return_value = ([],dict(images=['shot.png'],issues=['outside viewport']))
             with self.assertRaisesRegex(ValueError,'outside viewport'):
                 check(state)
+
+
+class EngineeringReviewTest(unittest.TestCase):
+    def test_ui_glob_does_not_request_a_second_critique(self):
+        from delivery import review
+        from types import SimpleNamespace
+        for marked in (True, False):
+            with self.subTest(marked=marked), fixture() as area:
+                git('switch','-qc','candidate')
+                Path('ui').mkdir()
+                head = change('ui/label','label')
+                state = dict(repo='a/b',issue=4,revision='pack',policy=git('rev-parse','trunk'),branch='trunk')
+                if marked:
+                    state['visual'] = {'builder':'codex'}
+                result = dict(report=dict(verdict='approve',findings=[],verification_limits=[]))
+                with patch('delivery.provider',return_value=result) as provider, patch('delivery.gh',return_value={}):
+                    review(area,state,config(SETTINGS),dict(number=8,headRefOid=head,body=''),SimpleNamespace(decisions=None))
+                prompt = provider.call_args.args[1]
+                self.assertEqual('Do not start design steps' in prompt, not marked)
+                self.assertEqual('Picture advice is optional' in prompt, marked)

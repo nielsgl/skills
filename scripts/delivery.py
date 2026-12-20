@@ -585,6 +585,15 @@ def review(area, s, c, pr, opt):
     for rules in dict.fromkeys([c["project"]["rules"], c["review"]["extra_rules"]]):
         if rules:
             standard += "\n" + git("show", f"{s['policy']}:{rules}")
+    if c.get("visual", {}).get("adapter"):
+        standard += ("\nThis is the engineering review. Never stop processes by name or pattern. "
+                     "Use only owned PIDs and isolated targets. Report unsafe live fallbacks. ")
+        if s.get("visual"):
+            standard += ("The pack handles captures and layout checks separately. Picture advice is optional. "
+                         "Do not repeat it or require design approval. Keep functional checks independent.\n")
+        else:
+            standard += ("This ticket is unmarked. UI globs only inform closeout. Do not start design steps, "
+                         "request pictures or treat a missing mark as a review finding.\n")
     scope = ("Decide whether this ticket can merge." if stage == "broad" else
              "Inspect only the delta since the previous review. A repair can block for an original finding left unfixed "
              "or a demonstrated regression caused by this delta. Mark other discoveries new; retain the irrecoverable-loss exception.")
