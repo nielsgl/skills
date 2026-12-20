@@ -89,7 +89,12 @@ async function capture(view, index) {
   await call('Page.navigate',{url});
   const deadline = Date.now() + 5000;
   const ready = `location.href === ${JSON.stringify(url)} && document.readyState === 'complete' &&
-    ${JSON.stringify(view.state.ready)}.every(s => document.querySelector(s)?.getClientRects().length)`;
+    ${JSON.stringify(view.state.ready)}.every(s => {
+      const el = document.querySelector(s);
+      if (!el?.checkVisibility({opacityProperty:true,visibilityProperty:true})) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0;
+    })`;
   while (!await evaluate(ready)) {
     if (Date.now() > deadline) throw Error('Expected fixture state absent in view ' + (index+1));
     await wait(50);

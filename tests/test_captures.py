@@ -30,12 +30,20 @@ class AdapterTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 views(data)
 
+    def test_suspect_credential_is_never_echoed(self):
+        data = adapter()
+        token = 'Bearer ' + 'X' * 24
+        data['states']['normal']['storage']['session'] = token
+        with self.assertRaisesRegex(ValueError, 'credential') as error:
+            views(data)
+        self.assertNotIn(token, str(error.exception))
+
     @unittest.skipUnless(os.environ.get('PACK_CAPTURE_TEST'), 'requires installed Chrome and Node')
     def test_browser_and_missing_pairing(self):
         data = adapter()
         probe(data)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root/'index.html').write_text('<p data-ready="normal">Missing pair</p>')
+            (root/'index.html').write_text('<p data-ready="normal">Missing pair</p><p style="visibility:hidden" data-paired="yes">Pair</p>')
             with self.assertRaisesRegex(ValueError, 'Expected fixture state absent'):
                 capture(root, views(data)[:1], root)

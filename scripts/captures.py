@@ -30,10 +30,15 @@ def views(adapter):
          all(type(n) is int and 100 <= n <= 4096 for n in s) for s in sizes)
          and len({s[0] for s in sizes}) >= 2, 'Declare narrow and wide viewport pairs')
     need(isinstance(states, dict) and {'normal','awkward'} <= states.keys(), 'Declare normal and awkward states')
+    # Fail before loading a browser. Do not copy suspect values into exceptions.
+    need(not re.search(r'(?i)bearer +[a-z0-9._-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY|'
+                       r'github_pat_|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,}',
+                       json.dumps(states)), 'Remove credential-like values from invented fixtures')
     for state in states.values():
         need(isinstance(state, dict) and set(state) == {'clock','pairing','ready','storage','responses'},
              'Specify clock, pairing, ready, storage and responses for each invented fixture')
-        need(isinstance(state['clock'], str) and state['clock'].endswith('Z'), 'Use a fixed UTC clock')
+        need(isinstance(state['clock'], str) and re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z', state['clock']), 'Use a fixed UTC clock')
         datetime.fromisoformat(state['clock'])
         need(isinstance(state['pairing'], str) and state['pairing'].strip(), 'Declare pairing state')
         need(isinstance(state['storage'], dict) and all(isinstance(v, str) for v in state['storage'].values())
