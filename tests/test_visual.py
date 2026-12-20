@@ -157,3 +157,26 @@ class LargeMarkTest(unittest.TestCase):
             self.assertTrue(classify('rebuild')['visual']['large'])
             self.assertTrue(classify('screen','rebuild')['visual']['large'])
             self.assertEqual(classify('visual-large'), {})
+
+
+class OptionTest(unittest.TestCase):
+    def test_matrix_selection_and_required_rounds(self):
+        from visual import reference, compare
+        with tempfile.TemporaryDirectory() as tmp, patch('visual.render') as render, patch('pictures.rank') as rank:
+            state = dict(visual=dict(builder='codex',workspace=tmp,adapter=adapter(),large=False))
+            cfg = config(SETTINGS)
+            with self.assertRaisesRegex(ValueError,'large'):
+                compare(state,cfg)
+            with self.assertRaisesRegex(ValueError,'option'):
+                reference(state,'A')
+            state['visual']['large'] = True
+            with self.assertRaisesRegex(ValueError,'option'):
+                reference(state,None)
+            for letter in 'ABC':
+                render.return_value = ([],dict(images=[letter+str(i) for i in range(8)]))
+                for i in range(3):
+                    with self.assertRaisesRegex(ValueError,'three times'):
+                        compare(state,cfg)
+                    self.assertEqual(reference(state,letter)['round'],i+1)
+            compare(state,cfg)
+            self.assertEqual(rank.call_args.args[-1]['C'],[Path('C0'),Path('C1')])

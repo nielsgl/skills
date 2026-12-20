@@ -77,7 +77,7 @@ def unmarked_note(state, config, head):
     return []
 
 
-def render(state, stage):
+def render(state, stage, option=None):
     from captures import capture
     from pack import save
     import tempfile
@@ -89,6 +89,8 @@ def render(state, stage):
     root = source / adapter['root']
     if stage == 'reference':
         source, root = area, area/'reference'
+        if option:
+            root = root/option
         adapter = dict(adapter, entry='index.html')
     need(root.resolve() == root and root.is_dir(), f'Build the declared static directory first: {root}')
     need((root/adapter['entry']).is_file(), 'Missing static HTML entry')
@@ -98,6 +100,42 @@ def render(state, stage):
     record = dict(head=git('rev-parse','HEAD'), stage=stage, images=[str(p) for p in images], issues=issues)
     save(folder/'capture.json',record)
     return images, record
+
+
+def reference(state, option):
+    from pack import read, save
+    visual = state['visual']
+    area = Path(visual['workspace'])
+    need(bool(option) == bool(visual.get('large')), 'Use --option A, B or C only for a large ticket')
+    need(not (area/'selection.json').exists() and not any(area.glob('ballot-*.json')),
+         'Comparison already started. Keep the options used for selection.')
+    _, record = render(state, 'reference', option)
+    path = area/f'reference-{option or "single"}.json'
+    record['round'] = 1 + (read(path)['round'] if path.exists() else 0)
+    save(path, record)
+    return record
+
+
+def compare(state, config):
+    from pack import read
+    from pictures import OPTIONS, rank
+    visual = state['visual']
+    need(visual.get('large'), 'Comparison requires the large visual mark')
+    area = Path(visual['workspace'])
+    if (area/'selection.json').exists():
+        return read(area/'selection.json')
+    adapter = visual['adapter']
+    matrix = views(adapter)
+    normal = [i for i,v in enumerate(matrix) if v['state'] is adapter['states']['normal']
+              and v['theme'] == adapter['themes'][0]]
+    ordered = sorted(normal, key=lambda i: matrix[i]['viewport'][0])
+    pairs = {}
+    for option in OPTIONS:
+        path = area/f'reference-{option}.json'
+        need(path.exists() and read(path)['round'] >= 3, f'Render and inspect option {option} at least three times')
+        images = read(path)['images']
+        pairs[option] = [Path(images[i]) for i in (ordered[-1], ordered[0])]
+    return rank(area, visual['builder'], config['review'], pairs)
 
 
 def picture(state, config):
@@ -132,12 +170,18 @@ def open_notes(state):
     from pack import read
     from left_open import line
     area = Path(state['visual']['workspace'])
+    notes = []
+    if state['visual'].get('large'):
+        path = area/'selection.json'
+        count = read(path)['completed'] if path.exists() else 0
+        if count < 3:
+            notes.append(f'[noted] Design comparison received {count} of 3 rankings')
     review = read(area/'picture-review.json')
     if 'unavailable' in review:
-        return [f"[noted] Picture review unavailable ({review['provider']}) — {line(review['unavailable'])}"]
+        return notes + [f"[noted] Picture review unavailable ({review['provider']}) — {line(review['unavailable'])}"]
     answers = area/'answers.json'
     rows = read(answers) if answers.exists() else [dict(action='declined',reason='No response recorded')]*3
-    return [f'[noted] {line(comment)} — {line(row["reason"])}'
+    return notes + [f'[noted] {line(comment)} — {line(row["reason"])}'
             for comment,row in zip(review['weaknesses'],rows) if row['action']=='declined']
 
 
@@ -153,9 +197,11 @@ def command(args):
     from pack import locked, read, storage, ticket
     parser = argparse.ArgumentParser(prog='visual')
     parser.add_argument('issue',type=int)
-    parser.add_argument('stage',choices=['reference','picture','respond','check'])
+    parser.add_argument('stage',choices=['reference','compare','picture','respond','check'])
     parser.add_argument('answers',nargs='?',type=Path)
+    parser.add_argument('--option',choices=list('ABC'))
     opt = parser.parse_args(args)
+    need(not opt.option or opt.stage == 'reference', 'Only reference takes an option')
     need((opt.stage == 'respond') == bool(opt.answers), 'Only respond takes an answers file')
     with locked(storage()/str(opt.issue)/'lock'):
         _, state, config = ticket(opt.issue)
@@ -164,7 +210,9 @@ def command(args):
         if opt.stage == 'respond':
             return respond(Path(state['visual']['workspace']),read(opt.answers))
         if opt.stage == 'reference':
-            return render(state,'reference')[1]
+            return reference(state,opt.option)
+        if opt.stage == 'compare':
+            return compare(state,config)
         if opt.stage == 'picture':
             return picture(state,config)
         return check(state)
