@@ -323,6 +323,8 @@ def begin(issue, worker, fresh=False, takeover=False, expected=None, host=None):
             if rules:
                 git("show", f"{base}:{rules}")
         state = dict(repo=name, branch=branch, issue=issue, policy=base, pack=str(pack), revision=rev, **visual)
+        if visual:
+            state["visual"]["workspace"] = str(attempt / "visual")
         check_pack(state)
         ticket_branch = f"{c['branch_prefix']}{issue}" + (f"-{attempt.name}" if previous else "")
         undo = contextlib.ExitStack()
@@ -370,7 +372,10 @@ def main():
             state = read(area / "run.json")
             need(ROOT == Path(state["pack"]).resolve(), "Run the current pinned pack printed by begin")
             check_pack(state)
-    if entry == "run-tickets":
+    if entry == "visual":
+        from visual import command
+        result = command(args)
+    elif entry == "run-tickets":
         from runner import main as coordinate
         result = coordinate(args)
     elif entry == "workflow-config":

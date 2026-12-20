@@ -67,3 +67,96 @@ def unmarked_note(state, config, head):
     if any(fnmatchcase(name, pattern) for name in diff.split('\0') if name for pattern in paths):
         return ['[noted] visual change without a visual mark']
     return []
+
+
+def render(state, stage):
+    from captures import capture
+    from pack import save
+    import tempfile
+    visual = state['visual']
+    area = Path(visual['workspace'])
+    area.mkdir(exist_ok=True)
+    adapter = visual['adapter']
+    source = Path(state['worktree']).resolve()
+    root = source / adapter['root']
+    if stage == 'reference':
+        source, root = area, area/'reference'
+        adapter = dict(adapter, entry='index.html')
+    need(root.resolve() == root and root.is_dir(), f'Build the declared static directory first: {root}')
+    need((root/adapter['entry']).is_file(), 'Missing static HTML entry')
+    matrix = views(adapter)
+    folder = Path(tempfile.mkdtemp(dir=area, prefix=stage+'-'))
+    images, issues = capture(root, matrix, folder)
+    record = dict(head=git('rev-parse','HEAD'), stage=stage, images=[str(p) for p in images], issues=issues)
+    save(folder/'capture.json',record)
+    return images, record
+
+
+def picture(state, config):
+    from pack import read, save
+    from pictures import once
+    visual = state['visual']
+    area = Path(visual['workspace'])
+    if (area/'picture-review.json').exists():
+        return dict(capture=read(area/'first.json'), critique=read(area/'picture-review.json'))
+    images, record = render(state,'first')
+    save(area/'first.json',record)
+    critique = once(area,visual['builder'],config['review'],images)
+    return dict(capture=record,critique=critique)
+
+
+def respond(area, decisions):
+    from pack import read, save
+    comments = read(area/'picture-review.json').get('weaknesses',[])
+    need(comments and isinstance(decisions,list) and len(decisions) == len(comments),
+         'Answer the three suggestions in order')
+    for item in decisions:
+        need(isinstance(item,dict) and set(item) == {'action','reason'} and
+             item['action'] in ('fixed','declined') and isinstance(item['reason'],str)
+             and item['reason'].strip(), 'Each answer requires fixed or declined and a reason')
+    path = area/'answers.json'
+    need(not path.exists() or read(path) == decisions, 'This ticket has already had its improvement round')
+    save(path,decisions)
+    return decisions
+
+
+def open_notes(state):
+    from pack import read
+    from left_open import line
+    area = Path(state['visual']['workspace'])
+    review = read(area/'picture-review.json')
+    if 'unavailable' in review:
+        return [f"[noted] Picture review unavailable ({review['provider']}) — {line(review['unavailable'])}"]
+    answers = area/'answers.json'
+    rows = read(answers) if answers.exists() else [dict(action='declined',reason='No response recorded')]*3
+    return [f'[noted] {line(comment)} — {line(row["reason"])}'
+            for comment,row in zip(review['weaknesses'],rows) if row['action']=='declined']
+
+
+def check(state):
+    _, record = render(state,'checked')
+    need(not record['issues'], 'Visual breakage in ' + str(Path(record['images'][0]).parent)
+         + '\n' + '\n'.join(record['issues']))
+    return record
+
+
+def command(args):
+    import argparse
+    from pack import locked, read, storage, ticket
+    parser = argparse.ArgumentParser(prog='visual')
+    parser.add_argument('issue',type=int)
+    parser.add_argument('stage',choices=['reference','picture','respond','check'])
+    parser.add_argument('answers',nargs='?',type=Path)
+    opt = parser.parse_args(args)
+    need((opt.stage == 'respond') == bool(opt.answers), 'Only respond takes an answers file')
+    with locked(storage()/str(opt.issue)/'lock'):
+        _, state, config = ticket(opt.issue)
+        need('visual' in state and not state.get('released'), 'Expected an active marked ticket')
+        need(Path.cwd().resolve() == Path(state['worktree']).resolve(), 'Use the dedicated ticket worktree')
+        if opt.stage == 'respond':
+            return respond(Path(state['visual']['workspace']),read(opt.answers))
+        if opt.stage == 'reference':
+            return render(state,'reference')[1]
+        if opt.stage == 'picture':
+            return picture(state,config)
+        return check(state)

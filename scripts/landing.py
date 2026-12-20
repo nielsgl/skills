@@ -199,6 +199,9 @@ def land(area, s, c, opt):
                         getattr(opt, "left_open", ()), acceptance=receipt)
     pr = pr_info(s, opt.pr, False)
     review = qualifying_review(area, s, pr)
+    if s.get("visual"):
+        from visual import check
+        check(s)
     from acceptance import remaining, verify
     acceptance = review.get("blocker_acceptance")
     items = remaining(review)

@@ -77,6 +77,9 @@ def blocker_handoff(review, pr, c, accept=False):
 
 def finish(area, state, c, pr, opt):
     result = qualifying_review(area, state, pr)
+    if state.get("visual"):
+        from visual import check
+        check(state)
     if result.get("remaining_blockers"):
         return blocker_handoff(result, pr, c)
     waiting = owner_evidence(area,state,c,pr,result,opt)

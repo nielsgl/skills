@@ -59,3 +59,5 @@ For human-review labels, projects that allow transcript-verified approval can pu
 ## Visual skills
 
 Use `$design` or `/design` for one complete standalone reference and its integration. Use `$design-review` or `/design-review` for a single advisory critique of the built screen. Both require explicit invocation. A project may declare frontend-design for the initial reference. No third-party design skill is required.
+
+See [project declarations](skills/setup-project-workflow/references/config.md#optional-visual-tickets) and [the ticket procedure](workflow/design.md). Run `scripts/workflow-config validate` from the adopting project before enablement. Set `PACK_CAPTURE_TEST=1` to exercise real isolated browser checks in the disposable test suite. Screenshot evidence stays local.

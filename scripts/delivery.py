@@ -741,10 +741,18 @@ def dispatch(entry, args):
             save(area / "review.json", record)
             return record
         if entry == "review":
-            return review(area, state, c, pr_info(state, opt.pr, opt.partial), opt)
+            pr = pr_info(state, opt.pr, opt.partial)
+            if state.get("visual"):
+                from visual import check, picture
+                picture(state, c)
+                check(state)
+            return review(area, state, c, pr, opt)
         from left_open import review_summary, publish
         from visual import unmarked_note
         notes = unmarked_note(state, c, "HEAD")
+        if state.get("visual"):
+            from visual import open_notes
+            notes.extend(open_notes(state))
         opt.left_open, counts = review_summary(area, opt.pr, opt.not_fixed, notes)
         if entry == "land" or c["finish"] == "land" and not opt.partial:
             from landing import land
