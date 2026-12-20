@@ -13,6 +13,8 @@ const types = {'.html':'text/html', '.css':'text/css', '.js':'text/javascript', 
   '.json':'application/json', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml',
   '.webp':'image/webp', '.woff2':'font/woff2', '.wasm':'application/wasm'};
 const browser = spawn(chrome, ['--headless=new','--remote-debugging-pipe','--no-first-run',
+  // A disposable HOME has no login keychain. Keep macOS prompts out of headless captures.
+  '--use-mock-keychain',
   '--disable-background-networking','--disable-sync','--disable-extensions','--disable-component-update',
   '--proxy-server=http://127.0.0.1:1','--proxy-bypass-list=<-loopback>',
   '--user-data-dir=' + profile, 'about:blank'], {stdio:['ignore','ignore','ignore','pipe','pipe']});

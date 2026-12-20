@@ -1,9 +1,12 @@
+import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 import test_config
-from pack import read
+from pack import ROOT, read
 from captures import capture, probe, views
 
 
@@ -12,6 +15,19 @@ def adapter():
 
 
 class AdapterTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'requires Node')
+    def test_browser_uses_mock_keychain(self):
+        # Record the launch arguments without opening Chrome or touching the login keychain.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            browser = root/'chrome'
+            browser.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > args\n')
+            browser.chmod(0o700)
+            payload = dict(chrome=str(browser), profile=str(root/'profile'), views=[])
+            subprocess.run(['node', ROOT/'scripts/capture.mjs'], cwd=root, check=True,
+                           input=json.dumps(payload), text=True, capture_output=True, timeout=10)
+            self.assertIn('--use-mock-keychain', (root/'args').read_text().splitlines())
+
     def test_invented_matrix(self):
         matrix = views(adapter())
         self.assertEqual(len(matrix), 8)
